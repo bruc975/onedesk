@@ -347,7 +347,6 @@ export function App() {
     try {
       const res = await uploadMedia(file);
       setPendingMediaKey(res.key);
-      showToast('Image ready to send');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -930,9 +929,6 @@ export function App() {
                       src={`/media/${pendingMediaKey}`}
                       alt="Pending upload"
                     />
-                    <span style={{ fontSize: 12, color: '#475569' }}>
-                      Image attached
-                    </span>
                     <button
                       type="button"
                       className="attachment-remove"

@@ -581,21 +581,36 @@ textarea {
 }
 
 .attachment-preview-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+  position: relative;
+  display: inline-block;
   align-self: flex-start;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px 10px 6px 6px;
 }
 
 .attachment-thumb {
-  width: 44px;
-  height: 44px;
-  border-radius: 7px;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
   object-fit: cover;
+  display: block;
+  border: 1px solid var(--border);
+}
+
+.attachment-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  background: #111827;
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
 }
 
 .qr-manage-chip {
