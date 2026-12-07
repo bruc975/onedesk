@@ -107,7 +107,8 @@ export async function sendOutboundReply(
   conversationId: string,
   body: string,
   senderName: string,
-  mediaKey?: string | null
+  mediaKey?: string | null,
+  publicOrigin?: string
 ): Promise<{
   messageId: string;
   dispatchedExternally: boolean;
@@ -133,43 +134,103 @@ export async function sendOutboundReply(
     throw new Error('Conversation not found');
   }
 
+  const trimmedBody = body.trim();
+  const hasText = Boolean(trimmedBody) && trimmedBody !== '[Image]';
+  const publicMediaUrl =
+    mediaKey && publicOrigin
+      ? `${publicOrigin}/media/${mediaKey}`
+      : null;
+
   let dispatchedExternally = false;
   let dispatchNote = 'Reply saved in OneDesk';
   let externalMessageId: string | null = null;
 
   if (conv.platform === 'facebook' || conv.platform === 'instagram') {
     if (conv.access_token) {
-      const resp = await fetch(
-        `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(
-          conv.access_token
-        )}`,
-        {
+      const endpoint = `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(
+        conv.access_token
+      )}`;
+
+      if (publicMediaUrl) {
+        const mediaResp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             recipient: { id: conv.external_thread_id },
             messaging_type: 'RESPONSE',
-            message: { text: body },
+            message: {
+              attachment: {
+                type: 'image',
+                payload: { url: publicMediaUrl, is_reusable: true },
+              },
+            },
           }),
+        });
+        if (!mediaResp.ok) {
+          const errText = await mediaResp.text();
+          throw new Error(
+            `Meta media error (${mediaResp.status}): ${errText}`
+          );
         }
-      );
-      if (!resp.ok) {
-        const errText = await resp.text();
-        throw new Error(`Meta API error (${resp.status}): ${errText}`);
+        const mediaData = (await mediaResp.json()) as { message_id?: string };
+        externalMessageId = mediaData.message_id ?? null;
       }
-      const data = (await resp.json()) as { message_id?: string };
-      externalMessageId = data.message_id ?? null;
+
+      if (hasText) {
+        const textResp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipient: { id: conv.external_thread_id },
+            messaging_type: 'RESPONSE',
+            message: { text: trimmedBody },
+          }),
+        });
+        if (!textResp.ok) {
+          const errText = await textResp.text();
+          throw new Error(`Meta API error (${textResp.status}): ${errText}`);
+        }
+        const data = (await textResp.json()) as { message_id?: string };
+        externalMessageId = data.message_id ?? externalMessageId;
+      }
+
       dispatchedExternally = true;
-      dispatchNote = `Sent via Meta ${conv.platform} API`;
+      dispatchNote = `Sent via ${conv.platform === 'instagram' ? 'Instagram' : 'Messenger'}`;
     }
   } else if (conv.platform === 'whatsapp') {
     const token = conv.access_token || env.WHATSAPP_ACCESS_TOKEN;
     if (token) {
-      const resp = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(
-          conv.external_id
-        )}/messages`,
-        {
+      const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        conv.external_id
+      )}/messages`;
+
+      if (publicMediaUrl) {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: conv.external_thread_id,
+            type: 'image',
+            image: {
+              link: publicMediaUrl,
+              ...(hasText ? { caption: trimmedBody } : {}),
+            },
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`WhatsApp media error (${resp.status}): ${errText}`);
+        }
+        const data = (await resp.json()) as {
+          messages?: Array<{ id?: string }>;
+        };
+        externalMessageId = data.messages?.[0]?.id ?? null;
+      } else if (hasText) {
+        const resp = await fetch(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -179,46 +240,88 @@ export async function sendOutboundReply(
             messaging_product: 'whatsapp',
             to: conv.external_thread_id,
             type: 'text',
-            text: { body },
+            text: { body: trimmedBody },
           }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`WhatsApp API error (${resp.status}): ${errText}`);
         }
-      );
-      if (!resp.ok) {
-        const errText = await resp.text();
-        throw new Error(`WhatsApp API error (${resp.status}): ${errText}`);
+        const data = (await resp.json()) as {
+          messages?: Array<{ id?: string }>;
+        };
+        externalMessageId = data.messages?.[0]?.id ?? null;
       }
-      const data = (await resp.json()) as { messages?: Array<{ id?: string }> };
-      externalMessageId = data.messages?.[0]?.id ?? null;
+
       dispatchedExternally = true;
-      dispatchNote = 'Sent via WhatsApp Cloud API';
+      dispatchNote = 'Sent via WhatsApp';
     }
   } else if (conv.platform === 'telegram') {
     const token = conv.access_token || env.TELEGRAM_BOT_TOKEN;
     if (token) {
-      const resp = await fetch(
-        `https://api.telegram.org/bot${token}/sendMessage`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: conv.external_thread_id,
-            text: body,
-          }),
+      if (mediaKey) {
+        const obj = await env.MEDIA_BUCKET.get(mediaKey);
+        if (!obj) {
+          throw new Error('Attachment not found in storage');
         }
-      );
-      if (!resp.ok) {
-        const errText = await resp.text();
-        throw new Error(`Telegram API error (${resp.status}): ${errText}`);
+        const form = new FormData();
+        form.append('chat_id', conv.external_thread_id);
+        form.append(
+          'photo',
+          new Blob([await obj.arrayBuffer()], {
+            type: obj.httpMetadata?.contentType || 'image/jpeg',
+          }),
+          mediaKey.split('/').pop() || 'photo.jpg'
+        );
+        if (hasText) {
+          form.append('caption', trimmedBody);
+        }
+        const resp = await fetch(
+          `https://api.telegram.org/bot${token}/sendPhoto`,
+          { method: 'POST', body: form }
+        );
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`Telegram photo error (${resp.status}): ${errText}`);
+        }
+        const data = (await resp.json()) as {
+          result?: { message_id?: number };
+        };
+        externalMessageId = data.result?.message_id
+          ? String(data.result.message_id)
+          : null;
+      } else if (hasText) {
+        const resp = await fetch(
+          `https://api.telegram.org/bot${token}/sendMessage`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: conv.external_thread_id,
+              text: trimmedBody,
+            }),
+          }
+        );
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`Telegram API error (${resp.status}): ${errText}`);
+        }
+        const data = (await resp.json()) as {
+          result?: { message_id?: number };
+        };
+        externalMessageId = data.result?.message_id
+          ? String(data.result.message_id)
+          : null;
       }
-      const data = (await resp.json()) as { result?: { message_id?: number } };
-      externalMessageId = data.result?.message_id
-        ? String(data.result.message_id)
-        : null;
+
       dispatchedExternally = true;
-      dispatchNote = 'Sent via Telegram Bot API';
+      dispatchNote = 'Sent via Telegram';
     }
   } else if (conv.platform === 'email') {
     if (env.RESEND_API_KEY && conv.customer_handle) {
+      const emailText = publicMediaUrl
+        ? `${hasText ? `${trimmedBody}\n\n` : ''}Attachment: ${publicMediaUrl}`
+        : trimmedBody;
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -229,7 +332,7 @@ export async function sendOutboundReply(
           from: conv.external_id,
           to: [conv.customer_handle],
           subject: `Re: Your inquiry with ${conv.account_name}`,
-          text: body,
+          text: emailText,
         }),
       });
       if (!resp.ok) {
@@ -239,12 +342,13 @@ export async function sendOutboundReply(
       const data = (await resp.json()) as { id?: string };
       externalMessageId = data.id ?? null;
       dispatchedExternally = true;
-      dispatchNote = 'Sent via Resend Email API';
+      dispatchNote = 'Sent via Email';
     }
   } else if (conv.platform === 'website') {
-    dispatchNote = 'Saved in inbox (website inquiry reply)';
+    dispatchNote = 'Reply saved in OneDesk';
   }
 
+  const storedBody = hasText ? trimmedBody : '[Image]';
   const messageId = `msg-${crypto.randomUUID()}`;
   await env.DB.prepare(
     `INSERT INTO messages (
@@ -255,13 +359,13 @@ export async function sendOutboundReply(
       messageId,
       conversationId,
       senderName,
-      body,
+      storedBody,
       mediaKey ?? null,
       externalMessageId
     )
     .run();
 
-  const preview = body.trim().slice(0, 140) || '[Attachment]';
+  const preview = (hasText ? trimmedBody : '[Image]').slice(0, 140);
   await env.DB.prepare(
     `UPDATE conversations
      SET status = CASE WHEN status = 'new' OR status = 'pending' THEN 'replied' ELSE status END,

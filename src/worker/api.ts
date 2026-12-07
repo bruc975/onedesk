@@ -204,12 +204,14 @@ apiRouter.post('/conversations/:id/reply', async (c) => {
   }
 
   try {
+    const publicOrigin = new URL(c.req.url).origin;
     const result = await sendOutboundReply(
       c.env,
       id,
-      body?.trim() || '[Attachment]',
+      body?.trim() || '',
       senderName?.trim() || 'Team',
-      mediaKey
+      mediaKey,
+      publicOrigin
     );
     return c.json({ ok: true, ...result }, 201);
   } catch (err) {
@@ -294,6 +296,35 @@ apiRouter.post('/quick-replies', async (c) => {
     .run();
 
   return c.json({ ok: true, id }, 201);
+});
+
+apiRouter.patch('/quick-replies/:id', async (c) => {
+  const id = c.req.param('id');
+  const { title, body } = await c.req.json<{
+    title?: string;
+    body?: string;
+  }>();
+
+  if (!title?.trim() || !body?.trim()) {
+    return c.json({ error: 'title and body are required' }, 400);
+  }
+
+  await c.env.DB.prepare(
+    'UPDATE quick_replies SET title = ?, body = ? WHERE id = ?'
+  )
+    .bind(title.trim(), body.trim(), id)
+    .run();
+
+  return c.json({ ok: true });
+});
+
+apiRouter.delete('/quick-replies/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM quick_replies WHERE id = ?')
+    .bind(id)
+    .run();
+
+  return c.json({ ok: true });
 });
 
 apiRouter.post('/media/upload', async (c) => {

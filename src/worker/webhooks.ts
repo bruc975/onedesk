@@ -158,55 +158,75 @@ webhooksRouter.post('/meta', async (c) => {
         }
       }
 
-      // Download first image/sticker attachment into R2 so it never expires
-      let mediaKey: string | null = null;
-      const firstAttachment = attachments[0];
-      if (
-        firstAttachment?.type === 'image' &&
-        firstAttachment.payload?.url &&
-        c.env.MEDIA_BUCKET
-      ) {
-        try {
-          const imgRes = await fetch(firstAttachment.payload.url);
-          if (imgRes.ok) {
-            const contentType =
-              imgRes.headers.get('content-type') || 'image/jpeg';
-            const ext = contentType.includes('png')
-              ? 'png'
-              : contentType.includes('gif')
-                ? 'gif'
-                : contentType.includes('webp')
-                  ? 'webp'
-                  : 'jpg';
-            mediaKey = `attachments/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
-            await c.env.MEDIA_BUCKET.put(mediaKey, await imgRes.arrayBuffer(), {
-              httpMetadata: { contentType },
-            });
+      // Download image/sticker attachments into R2 so they never expire
+      if (attachments.length > 0) {
+        for (let i = 0; i < attachments.length; i++) {
+          const att = attachments[i];
+          let mediaKey: string | null = null;
+          if (
+            att?.type === 'image' &&
+            att.payload?.url &&
+            c.env.MEDIA_BUCKET
+          ) {
+            try {
+              const imgRes = await fetch(att.payload.url);
+              if (imgRes.ok) {
+                const contentType =
+                  imgRes.headers.get('content-type') || 'image/jpeg';
+                const ext = contentType.includes('png')
+                  ? 'png'
+                  : contentType.includes('gif')
+                    ? 'gif'
+                    : contentType.includes('webp')
+                      ? 'webp'
+                      : 'jpg';
+                mediaKey = `attachments/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+                await c.env.MEDIA_BUCKET.put(
+                  mediaKey,
+                  await imgRes.arrayBuffer(),
+                  { httpMetadata: { contentType } }
+                );
+              }
+            } catch {
+              // Keep null if media download fails
+            }
           }
-        } catch {
-          // Keep null if media download fails
+
+          const fallbackBody = att?.payload?.sticker_id
+            ? '[Sticker]'
+            : att?.type === 'image'
+              ? '[Image]'
+              : att?.type
+                ? `[${att.type}]`
+                : '[Attachment]';
+
+          await ingestInboundMessage(c.env.DB, {
+            channelId: channel.id,
+            businessId: channel.business_id,
+            externalThreadId: senderId,
+            customerName,
+            customerHandle: senderId,
+            body: i === 0 && text ? text : fallbackBody,
+            mediaKey,
+            externalMessageId:
+              i === 0
+                ? event.message?.mid ?? null
+                : event.message?.mid
+                  ? `${event.message.mid}-${i}`
+                  : null,
+          });
         }
+      } else {
+        await ingestInboundMessage(c.env.DB, {
+          channelId: channel.id,
+          businessId: channel.business_id,
+          externalThreadId: senderId,
+          customerName,
+          customerHandle: senderId,
+          body: text,
+          externalMessageId: event.message?.mid ?? null,
+        });
       }
-
-      const fallbackBody =
-        firstAttachment?.payload?.sticker_id
-          ? '[Sticker]'
-          : firstAttachment?.type === 'image'
-            ? '[Image]'
-            : firstAttachment?.type
-              ? `[${firstAttachment.type}]`
-              : '[Attachment]';
-
-      await ingestInboundMessage(c.env.DB, {
-        channelId: channel.id,
-        businessId: channel.business_id,
-        externalThreadId: senderId,
-        customerName,
-        customerHandle: senderId,
-        body: text || fallbackBody,
-        mediaKey,
-        externalMessageId: event.message?.mid ?? null,
-      });
     }
   }
 
@@ -313,15 +333,54 @@ webhooksRouter.post('/telegram/:externalId', async (c) => {
       from?: { first_name?: string; last_name?: string; username?: string };
       text?: string;
       caption?: string;
+      photo?: Array<{ file_id?: string }>;
     };
   }>();
 
   const msg = update.message;
   const chatId = msg?.chat?.id;
-  const text = msg?.text ?? msg?.caption;
+  const text = msg?.text ?? msg?.caption ?? '';
+  const largestPhoto =
+    msg?.photo && msg.photo.length > 0
+      ? msg.photo[msg.photo.length - 1]
+      : null;
 
-  if (!chatId || !text) {
+  if (!chatId || (!text && !largestPhoto?.file_id)) {
     return c.json({ ok: true, ignored: true });
+  }
+
+  let mediaKey: string | null = null;
+  const botToken = channel.access_token || c.env.TELEGRAM_BOT_TOKEN;
+  if (largestPhoto?.file_id && botToken && c.env.MEDIA_BUCKET) {
+    try {
+      const fileInfoRes = await fetch(
+        `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(
+          largestPhoto.file_id
+        )}`
+      );
+      if (fileInfoRes.ok) {
+        const fileInfo = (await fileInfoRes.json()) as {
+          result?: { file_path?: string };
+        };
+        const filePath = fileInfo.result?.file_path;
+        if (filePath) {
+          const imgRes = await fetch(
+            `https://api.telegram.org/file/bot${botToken}/${filePath}`
+          );
+          if (imgRes.ok) {
+            const ext = filePath.split('.').pop() || 'jpg';
+            mediaKey = `attachments/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+            await c.env.MEDIA_BUCKET.put(mediaKey, await imgRes.arrayBuffer(), {
+              httpMetadata: {
+                contentType: imgRes.headers.get('content-type') || 'image/jpeg',
+              },
+            });
+          }
+        }
+      }
+    } catch {
+      // Keep null if Telegram photo download fails
+    }
   }
 
   const fullName = [msg.from?.first_name, msg.from?.last_name]
@@ -335,7 +394,8 @@ webhooksRouter.post('/telegram/:externalId', async (c) => {
     externalThreadId: String(chatId),
     customerName: fullName || handle,
     customerHandle: handle,
-    body: text,
+    body: text || '[Image]',
+    mediaKey,
     externalMessageId: msg.message_id ? String(msg.message_id) : null,
   });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Flower2,
@@ -8,16 +8,21 @@ import {
   Menu,
   MessageCircle,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
   Send,
   Sparkles,
+  Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   checkHealth,
   createChannel,
+  createQuickReply,
+  deleteQuickReply,
   fetchBootstrap,
   fetchConversations,
   fetchMessages,
@@ -26,6 +31,7 @@ import {
   setPasscodeToken,
   simulateWebsiteInquiry,
   updateConversationStatus,
+  updateQuickReply,
   uploadMedia,
   verifyPasscode,
 } from './api';
@@ -96,8 +102,11 @@ export function App() {
 
   const [replyText, setReplyText] = useState('');
   const [pendingMediaKey, setPendingMediaKey] = useState<string | null>(null);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const [showSimulator, setShowSimulator] = useState(false);
   const [simName, setSimName] = useState('');
@@ -111,6 +120,12 @@ export function App() {
   const [newChName, setNewChName] = useState('');
   const [newChExternalId, setNewChExternalId] = useState('');
   const [newChToken, setNewChToken] = useState('');
+
+  const [showSavedReplies, setShowSavedReplies] = useState(false);
+  const [qrBusinessId, setQrBusinessId] = useState('mayas-flowers');
+  const [qrEditingId, setQrEditingId] = useState<string | null>(null);
+  const [qrTitle, setQrTitle] = useState('');
+  const [qrBody, setQrBody] = useState('');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -247,6 +262,10 @@ export function App() {
     );
   }, []);
 
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, activeId]);
+
   const availablePlatforms = useMemo(() => {
     const filtered =
       businessFilter === 'all'
@@ -323,15 +342,88 @@ export function App() {
     showToast(`Marked as ${status}`);
   }
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function uploadImageFile(file: File) {
+    setUploadingMedia(true);
     try {
       const res = await uploadMedia(file);
       setPendingMediaKey(res.key);
-      showToast('Image attached');
+      showToast('Image ready to send');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadImageFile(file);
+  }
+
+  async function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          await uploadImageFile(file);
+          break;
+        }
+      }
+    }
+  }
+
+  function openSavedRepliesModal(bizId?: string) {
+    setQrBusinessId(bizId || businessFilter || 'mayas-flowers');
+    setQrEditingId(null);
+    setQrTitle('');
+    setQrBody('');
+    setShowSavedReplies(true);
+  }
+
+  async function handleSaveQuickReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!qrTitle.trim() || !qrBody.trim()) return;
+    try {
+      if (qrEditingId) {
+        await updateQuickReply(qrEditingId, {
+          title: qrTitle.trim(),
+          body: qrBody.trim(),
+        });
+        showToast('Saved reply updated');
+      } else {
+        await createQuickReply({
+          businessId: qrBusinessId,
+          title: qrTitle.trim(),
+          body: qrBody.trim(),
+        });
+        showToast('Saved reply added');
+      }
+      setQrEditingId(null);
+      setQrTitle('');
+      setQrBody('');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save reply');
+    }
+  }
+
+  async function handleDeleteQuickReply(id: string) {
+    try {
+      await deleteQuickReply(id);
+      if (qrEditingId === id) {
+        setQrEditingId(null);
+        setQrTitle('');
+        setQrBody('');
+      }
+      await loadAll();
+      showToast('Saved reply deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete reply');
     }
   }
 
@@ -517,6 +609,15 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
+          <button
+            className="btn-sidebar"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              openSavedRepliesModal(businessFilter);
+            }}
+          >
+            <Zap size={14} /> Saved Replies
+          </button>
           <button
             className="btn-sidebar"
             onClick={() => {
@@ -730,56 +831,76 @@ export function App() {
                 · {activeConv.business_name}
               </div>
 
-              {messages.map((msg) => (
-                <div key={msg.id} className={`msg-row ${msg.direction}`}>
-                  <div
-                    className="msg-bubble"
-                    style={
-                      msg.direction === 'outbound' && activeConv.business_accent
-                        ? { background: activeConv.business_accent }
-                        : undefined
-                    }
-                  >
-                    {msg.body}
-                    {msg.media_key && (
-                      <img
-                        className="msg-media"
-                        src={`/api/media/${msg.media_key}${
-                          getPasscodeToken()
-                            ? `?token=${encodeURIComponent(getPasscodeToken())}`
-                            : ''
-                        }`}
-                        alt="Attachment"
-                      />
-                    )}
+              {messages.map((msg) => {
+                const hidePlaceholderText =
+                  Boolean(msg.media_key) &&
+                  (msg.body === '[Image]' || msg.body === '[Attachment]');
+                return (
+                  <div key={msg.id} className={`msg-row ${msg.direction}`}>
+                    <div
+                      className="msg-bubble"
+                      style={
+                        msg.direction === 'outbound' &&
+                        activeConv.business_accent
+                          ? { background: activeConv.business_accent }
+                          : undefined
+                      }
+                    >
+                      {!hidePlaceholderText && <div>{msg.body}</div>}
+                      {msg.media_key && (
+                        <img
+                          className="msg-media"
+                          src={`/media/${msg.media_key}`}
+                          alt="Attachment"
+                          onClick={() =>
+                            setLightboxUrl(`/media/${msg.media_key}`)
+                          }
+                        />
+                      )}
+                    </div>
+                    <div className="msg-meta">
+                      {msg.sender_name} · {formatTime(msg.created_at)}
+                    </div>
                   </div>
-                  <div className="msg-meta">
-                    {msg.sender_name} · {formatTime(msg.created_at)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
+              <div ref={messagesEndRef} />
             </div>
 
             <div className="composer-wrap">
               <div className="composer-card">
-                {activeQuickReplies.length > 0 && (
-                  <div className="quick-replies-bar">
-                    {activeQuickReplies.map((qr) => (
-                      <button
-                        key={qr.id}
-                        type="button"
-                        className="qr-chip"
-                        onClick={() => setReplyText(qr.body)}
-                      >
-                        ⚡ {qr.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="quick-replies-bar">
+                  {activeQuickReplies.map((qr) => (
+                    <button
+                      key={qr.id}
+                      type="button"
+                      className="qr-chip"
+                      onClick={() => setReplyText(qr.body)}
+                    >
+                      ⚡ {qr.title}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="qr-manage-chip"
+                    onClick={() =>
+                      openSavedRepliesModal(activeConv.business_id)
+                    }
+                  >
+                    + Manage Replies
+                  </button>
+                </div>
 
                 {pendingMediaKey && (
-                  <div className="attachment-pill">
-                    <span>Image attached</span>
+                  <div className="attachment-preview-box">
+                    <img
+                      className="attachment-thumb"
+                      src={`/media/${pendingMediaKey}`}
+                      alt="Pending upload"
+                    />
+                    <span style={{ fontSize: 12, color: '#475569' }}>
+                      Image attached
+                    </span>
                     <button
                       type="button"
                       className="attachment-remove"
@@ -799,6 +920,7 @@ export function App() {
                       accept="image/*"
                       style={{ display: 'none' }}
                       onChange={handleFileUpload}
+                      disabled={uploadingMedia}
                     />
                   </label>
 
@@ -806,7 +928,8 @@ export function App() {
                     className="composer-textarea"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    placeholder={`Reply as ${activeConv.business_name}...`}
+                    onPaste={handlePaste}
+                    placeholder={`Reply as ${activeConv.business_name} (or paste an image)...`}
                     rows={1}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
@@ -824,10 +947,14 @@ export function App() {
                         ? { background: activeConv.business_accent }
                         : undefined
                     }
-                    disabled={sending || (!replyText.trim() && !pendingMediaKey)}
+                    disabled={
+                      sending ||
+                      uploadingMedia ||
+                      (!replyText.trim() && !pendingMediaKey)
+                    }
                   >
                     <Send size={14} />
-                    Send
+                    {uploadingMedia ? 'Uploading...' : 'Send'}
                   </button>
                 </form>
               </div>
@@ -975,6 +1102,186 @@ export function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Saved Replies Manager Modal */}
+      {showSavedReplies && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowSavedReplies(false)}
+        >
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 540 }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <h3 style={{ margin: 0 }}>Saved Replies</h3>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowSavedReplies(false)}
+                style={{ padding: 6 }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="field">
+              <label>Business</label>
+              <select
+                value={qrBusinessId}
+                onChange={(e) => {
+                  setQrBusinessId(e.target.value);
+                  setQrEditingId(null);
+                  setQrTitle('');
+                  setQrBody('');
+                }}
+              >
+                {businesses.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                maxHeight: 210,
+                overflowY: 'auto',
+              }}
+            >
+              {quickReplies.filter((q) => q.business_id === qrBusinessId)
+                .length === 0 ? (
+                <div style={{ fontSize: 13, color: '#64748b' }}>
+                  No saved replies for this business yet.
+                </div>
+              ) : (
+                quickReplies
+                  .filter((q) => q.business_id === qrBusinessId)
+                  .map((q) => (
+                    <div key={q.id} className="saved-reply-item">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>
+                          ⚡ {q.title}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            color: '#475569',
+                            marginTop: 2,
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
+                          {q.body}
+                        </div>
+                      </div>
+                      <div className="saved-reply-actions">
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Edit"
+                          style={{ padding: 6 }}
+                          onClick={() => {
+                            setQrEditingId(q.id);
+                            setQrTitle(q.title);
+                            setQrBody(q.body);
+                          }}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Delete"
+                          style={{ padding: 6, color: '#e11d48' }}
+                          onClick={() => handleDeleteQuickReply(q.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+
+            <form
+              onSubmit={handleSaveQuickReply}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                paddingTop: 10,
+                borderTop: '1px solid #e5e7eb',
+              }}
+            >
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {qrEditingId ? 'Edit Saved Reply' : 'Add New Saved Reply'}
+              </div>
+              <div className="field">
+                <label>Short Title</label>
+                <input
+                  value={qrTitle}
+                  onChange={(e) => setQrTitle(e.target.value)}
+                  placeholder="e.g. Bouquet Price List"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Message Text</label>
+                <textarea
+                  rows={3}
+                  value={qrBody}
+                  onChange={(e) => setQrBody(e.target.value)}
+                  placeholder="Type the reply template..."
+                  required
+                />
+              </div>
+              <div
+                style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}
+              >
+                {qrEditingId && (
+                  <button
+                    type="button"
+                    className="pill"
+                    onClick={() => {
+                      setQrEditingId(null);
+                      setQrTitle('');
+                      setQrBody('');
+                    }}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+                <button type="submit" className="btn-primary">
+                  {qrEditingId ? 'Update Reply' : 'Add Reply'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Full-size Image Lightbox */}
+      {lightboxUrl && (
+        <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
+          <img
+            className="lightbox-img"
+            src={lightboxUrl}
+            alt="Full size preview"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
 

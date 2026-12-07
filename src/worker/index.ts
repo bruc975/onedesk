@@ -9,6 +9,23 @@ const app = new Hono<{ Bindings: Env }>();
 app.route('/api', apiRouter);
 app.route('/webhooks', webhooksRouter);
 
+// Serve uploaded media from R2 by unguessable key (used by Meta/WhatsApp/Email & UI)
+app.get('/media/*', async (c) => {
+  const key = c.req.path.replace(/^\/media\//, '');
+  if (!key || key.includes('..')) {
+    return c.notFound();
+  }
+  const object = await c.env.MEDIA_BUCKET.get(key);
+  if (!object) {
+    return c.notFound();
+  }
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set('etag', object.httpEtag);
+  headers.set('cache-control', 'public, max-age=31536000, immutable');
+  return new Response(object.body, { headers });
+});
+
 // Fallback to Cloudflare Workers Static Assets (React SPA)
 app.all('*', async (c) => {
   return c.env.ASSETS.fetch(c.req.raw);

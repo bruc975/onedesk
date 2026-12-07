@@ -148,6 +148,39 @@ export async function uploadMedia(file: File) {
   return resp.json() as Promise<{ ok: boolean; key: string }>;
 }
 
+export async function createQuickReply(payload: {
+  businessId: string;
+  title: string;
+  body: string;
+}) {
+  return apiFetch<{ ok: boolean; id: string }>('/api/quick-replies', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateQuickReply(
+  id: string,
+  payload: { title: string; body: string }
+) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/quick-replies/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteQuickReply(id: string) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/quick-replies/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+}
+
 export async function simulateWebsiteInquiry(payload: {
   name: string;
   contact: string;
