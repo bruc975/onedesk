@@ -121,22 +121,55 @@ function formatDateDivider(iso: string) {
   });
 }
 
-let sharedAudioCtx: AudioContext | null = null;
+let chimeAudioUrl: string | null = null;
+let chimeAudioEl: HTMLAudioElement | null = null;
 
-function getAudioContext(): AudioContext | null {
+function getChimeAudio(): HTMLAudioElement | null {
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!sharedAudioCtx) {
-      sharedAudioCtx = new AudioCtx();
+    if (!chimeAudioUrl) {
+      // Generate a crisp 2-tone PCM WAV chime in memory (no external file needed)
+      const sampleRate = 22050;
+      const duration = 0.45;
+      const numSamples = Math.floor(sampleRate * duration);
+      const buffer = new ArrayBuffer(44 + numSamples * 2);
+      const view = new DataView(buffer);
+      const writeStr = (offset: number, str: string) => {
+        for (let i = 0; i < str.length; i++) {
+          view.setUint8(offset + i, str.charCodeAt(i));
+        }
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + numSamples * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // Mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, numSamples * 2, true);
+
+      for (let i = 0; i < numSamples; i++) {
+        const t = i / sampleRate;
+        const freq = t < 0.14 ? 880 : 1174.66;
+        const localT = t < 0.14 ? t : t - 0.14;
+        const env = Math.exp(-localT * 10);
+        const sample = Math.sin(2 * Math.PI * freq * localT) * env * 0.45;
+        view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
+      }
+
+      const blob = new Blob([buffer], { type: 'audio/wav' });
+      chimeAudioUrl = URL.createObjectURL(blob);
     }
-    if (sharedAudioCtx.state === 'suspended') {
-      sharedAudioCtx.resume().catch(() => {});
+
+    if (!chimeAudioEl) {
+      chimeAudioEl = new Audio(chimeAudioUrl);
+      chimeAudioEl.volume = 0.85;
     }
-    return sharedAudioCtx;
+    return chimeAudioEl;
   } catch {
     return null;
   }
@@ -144,30 +177,12 @@ function getAudioContext(): AudioContext | null {
 
 function playNotificationChime() {
   try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-
-    const now = ctx.currentTime;
-    const notes = [880, 1174.66]; // A5 -> D6 crisp two-tone chime
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.13;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.24, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.36);
-    });
+    const audio = getChimeAudio();
+    if (!audio) return;
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
   } catch {
-    // Ignore audio context errors
+    // Ignore audio playback errors
   }
 }
 
@@ -439,11 +454,11 @@ export function App() {
     document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
   }, [totalUnread]);
 
-  // Unlock shared AudioContext on first user tap/click after page reload
+  // Unlock HTMLAudioElement on first user tap/click after page reload
   useEffect(() => {
     if (!alertsEnabled) return;
     const unlock = () => {
-      getAudioContext();
+      getChimeAudio();
     };
     window.addEventListener('pointerdown', unlock, { once: true });
     return () => window.removeEventListener('pointerdown', unlock);
@@ -452,8 +467,6 @@ export function App() {
   async function toggleAlerts() {
     const next = !alertsEnabled;
     if (next) {
-      // Unlock & play synchronously inside the click gesture before any await
-      getAudioContext();
       playNotificationChime();
       localStorage.setItem('onedesk_alerts', '1');
       setAlertsEnabled(true);
