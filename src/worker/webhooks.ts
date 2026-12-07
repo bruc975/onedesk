@@ -70,6 +70,11 @@ webhooksRouter.post('/meta', async (c) => {
         recipient?: { id?: string };
         message?: { mid?: string; text?: string; is_echo?: boolean };
       }>;
+      standby?: Array<{
+        sender?: { id?: string };
+        recipient?: { id?: string };
+        message?: { mid?: string; text?: string; is_echo?: boolean };
+      }>;
     }>;
   }>();
 
@@ -81,21 +86,29 @@ webhooksRouter.post('/meta', async (c) => {
         : null;
 
   if (!platform || !Array.isArray(body.entry)) {
+    console.log('Meta webhook ignored:', body.object);
     return c.json({ ok: true, ignored: true });
   }
 
   for (const entry of body.entry) {
     const pageOrIgId = entry.id;
-    if (!pageOrIgId || !Array.isArray(entry.messaging)) continue;
+    const events = entry.messaging ?? entry.standby;
+    if (!pageOrIgId || !Array.isArray(events)) {
+      console.log('Meta webhook missing id or events:', pageOrIgId);
+      continue;
+    }
 
     const channel = await findChannelByExternalId(
       c.env.DB,
       platform,
       pageOrIgId
     );
-    if (!channel) continue;
+    if (!channel) {
+      console.log('Meta webhook channel not found:', platform, pageOrIgId);
+      continue;
+    }
 
-    for (const event of entry.messaging) {
+    for (const event of events) {
       if (event.message?.is_echo) continue;
       const senderId = event.sender?.id;
       const text = event.message?.text;
