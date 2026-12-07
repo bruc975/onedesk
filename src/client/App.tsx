@@ -192,7 +192,44 @@ function getInitials(name: string) {
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
 
+function readRouteFromUrl() {
+  const segments = window.location.pathname.split('/').filter(Boolean);
+  const params = new URLSearchParams(window.location.search);
+  return {
+    businessId: segments[0] ? decodeURIComponent(segments[0]) : 'mayas-flowers',
+    conversationId: segments[1] ? decodeURIComponent(segments[1]) : null,
+    platform: params.get('platform') || 'all',
+    status: params.get('status') || 'all',
+    q: params.get('q') || '',
+  };
+}
+
+function buildRouteUrl(state: {
+  businessId: string;
+  conversationId: string | null;
+  platform: string;
+  status: string;
+  q: string;
+}) {
+  const path = state.conversationId
+    ? `/${encodeURIComponent(state.businessId)}/${encodeURIComponent(state.conversationId)}`
+    : `/${encodeURIComponent(state.businessId)}`;
+  const params = new URLSearchParams();
+  if (state.platform && state.platform !== 'all') {
+    params.set('platform', state.platform);
+  }
+  if (state.status && state.status !== 'all') {
+    params.set('status', state.status);
+  }
+  if (state.q) {
+    params.set('q', state.q);
+  }
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
 export function App() {
+  const initialRoute = useMemo(() => readRouteFromUrl(), []);
   const [authReady, setAuthReady] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -205,13 +242,15 @@ export function App() {
   const [counts, setCounts] = useState<BusinessCount[]>([]);
   const [platformCounts, setPlatformCounts] = useState<PlatformCount[]>([]);
 
-  const [businessFilter, setBusinessFilter] = useState('mayas-flowers');
-  const [platformFilter, setPlatformFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [businessFilter, setBusinessFilter] = useState(initialRoute.businessId);
+  const [platformFilter, setPlatformFilter] = useState(initialRoute.platform);
+  const [statusFilter, setStatusFilter] = useState(initialRoute.status);
+  const [searchQuery, setSearchQuery] = useState(initialRoute.q);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(
+    initialRoute.conversationId
+  );
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
 
@@ -404,6 +443,60 @@ export function App() {
       prev.map((c) => (c.id === id ? { ...c, unread_count: 0 } : c))
     );
   }, []);
+
+  // Sync URL with current business, conversation, and filters
+  useEffect(() => {
+    if (!authReady || locked) return;
+    const nextUrl = buildRouteUrl({
+      businessId: businessFilter,
+      conversationId: activeId,
+      platform: platformFilter,
+      status: statusFilter,
+      q: searchQuery,
+    });
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [
+    authReady,
+    locked,
+    businessFilter,
+    activeId,
+    platformFilter,
+    statusFilter,
+    searchQuery,
+  ]);
+
+  // Load active conversation from URL on initial unlock/load
+  useEffect(() => {
+    if (!authReady || locked || !initialRoute.conversationId) return;
+    openConversation(initialRoute.conversationId).catch(() => {
+      setActiveId(null);
+    });
+  }, [authReady, locked, initialRoute.conversationId, openConversation]);
+
+  // Support browser Back/Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const route = readRouteFromUrl();
+      setBusinessFilter(route.businessId);
+      setPlatformFilter(route.platform);
+      setStatusFilter(route.status);
+      setSearchQuery(route.q);
+      if (route.conversationId) {
+        openConversation(route.conversationId).catch(() => {
+          setActiveId(null);
+        });
+      } else {
+        setActiveId(null);
+        setActiveConv(null);
+        setMessages([]);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [openConversation]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -771,6 +864,9 @@ export function App() {
                   onClick={() => {
                     setBusinessFilter(biz.id);
                     setPlatformFilter('all');
+                    setActiveId(null);
+                    setActiveConv(null);
+                    setMessages([]);
                     setMobileMenuOpen(false);
                   }}
                 >
@@ -1729,6 +1825,9 @@ export function App() {
                 onClick={() => {
                   setBusinessFilter(biz.id);
                   setPlatformFilter('all');
+                  setActiveId(null);
+                  setActiveConv(null);
+                  setMessages([]);
                 }}
               >
                 {isMaya ? (
