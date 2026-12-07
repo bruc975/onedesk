@@ -686,8 +686,27 @@ export function App() {
             ))}
           </div>
 
-          {availablePlatforms.length > 0 && (
-            <div className="mobile-channel-pills">
+          <div className="mobile-filters-row">
+            <select
+              className="mobile-filter-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by status"
+            >
+              {STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="mobile-filter-select"
+              value={platformFilter}
+              onChange={(e) => setPlatformFilter(e.target.value)}
+              aria-label="Filter by channel"
+            >
+              <option value="all">All Sources</option>
               {availablePlatforms.map((plat) => {
                 const platUnread =
                   platformCounts.find(
@@ -695,20 +714,14 @@ export function App() {
                       pc.business_id === businessFilter && pc.platform === plat
                   )?.unread_conversations || 0;
                 return (
-                  <button
-                    key={plat}
-                    className={`pill ${platformFilter === plat ? 'active' : ''}`}
-                    onClick={() =>
-                      setPlatformFilter(platformFilter === plat ? 'all' : plat)
-                    }
-                  >
+                  <option key={plat} value={plat}>
                     {PLATFORM_LABELS[plat]}
                     {platUnread > 0 ? ` (${platUnread})` : ''}
-                  </button>
+                  </option>
                 );
               })}
-            </div>
-          )}
+            </select>
+          </div>
         </div>
 
         <div className="conv-list">

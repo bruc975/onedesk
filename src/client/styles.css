@@ -855,7 +855,7 @@ textarea {
 .mobile-close-btn,
 .sidebar-backdrop,
 .mobile-bottom-bar,
-.mobile-channel-pills {
+.mobile-filters-row {
   display: none;
 }
 
@@ -893,11 +893,25 @@ textarea {
     display: inline-flex;
   }
 
-  .mobile-channel-pills {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 2px;
+  .mobile-filters-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .mobile-filter-select {
+    width: 100%;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 9px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .status-pills {
+    display: none;
   }
 
   .conv-pane {
