@@ -68,12 +68,28 @@ webhooksRouter.post('/meta', async (c) => {
       messaging?: Array<{
         sender?: { id?: string };
         recipient?: { id?: string };
-        message?: { mid?: string; text?: string; is_echo?: boolean };
+        message?: {
+          mid?: string;
+          text?: string;
+          is_echo?: boolean;
+          attachments?: Array<{
+            type?: string;
+            payload?: { url?: string; sticker_id?: number };
+          }>;
+        };
       }>;
       standby?: Array<{
         sender?: { id?: string };
         recipient?: { id?: string };
-        message?: { mid?: string; text?: string; is_echo?: boolean };
+        message?: {
+          mid?: string;
+          text?: string;
+          is_echo?: boolean;
+          attachments?: Array<{
+            type?: string;
+            payload?: { url?: string; sticker_id?: number };
+          }>;
+        };
       }>;
     }>;
   }>();
@@ -111,16 +127,84 @@ webhooksRouter.post('/meta', async (c) => {
     for (const event of events) {
       if (event.message?.is_echo) continue;
       const senderId = event.sender?.id;
-      const text = event.message?.text;
-      if (!senderId || !text) continue;
+      const text = event.message?.text?.trim() || '';
+      const attachments = event.message?.attachments ?? [];
+      if (!senderId || (!text && attachments.length === 0)) continue;
+
+      // Resolve customer's real name via Meta Graph API when token is available
+      let customerName = `${platform === 'instagram' ? 'IG' : 'FB'} User ${senderId.slice(-4)}`;
+      if (channel.access_token) {
+        try {
+          const profileRes = await fetch(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(
+              senderId
+            )}?fields=first_name,last_name,name&access_token=${encodeURIComponent(
+              channel.access_token
+            )}`
+          );
+          if (profileRes.ok) {
+            const profile = (await profileRes.json()) as {
+              name?: string;
+              first_name?: string;
+              last_name?: string;
+            };
+            const resolved =
+              profile.name ||
+              [profile.first_name, profile.last_name].filter(Boolean).join(' ');
+            if (resolved) customerName = resolved;
+          }
+        } catch {
+          // Keep fallback name if profile lookup fails
+        }
+      }
+
+      // Download first image/sticker attachment into R2 so it never expires
+      let mediaKey: string | null = null;
+      const firstAttachment = attachments[0];
+      if (
+        firstAttachment?.type === 'image' &&
+        firstAttachment.payload?.url &&
+        c.env.MEDIA_BUCKET
+      ) {
+        try {
+          const imgRes = await fetch(firstAttachment.payload.url);
+          if (imgRes.ok) {
+            const contentType =
+              imgRes.headers.get('content-type') || 'image/jpeg';
+            const ext = contentType.includes('png')
+              ? 'png'
+              : contentType.includes('gif')
+                ? 'gif'
+                : contentType.includes('webp')
+                  ? 'webp'
+                  : 'jpg';
+            mediaKey = `attachments/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+            await c.env.MEDIA_BUCKET.put(mediaKey, await imgRes.arrayBuffer(), {
+              httpMetadata: { contentType },
+            });
+          }
+        } catch {
+          // Keep null if media download fails
+        }
+      }
+
+      const fallbackBody =
+        firstAttachment?.payload?.sticker_id
+          ? '[Sticker]'
+          : firstAttachment?.type === 'image'
+            ? '[Image]'
+            : firstAttachment?.type
+              ? `[${firstAttachment.type}]`
+              : '[Attachment]';
 
       await ingestInboundMessage(c.env.DB, {
         channelId: channel.id,
         businessId: channel.business_id,
         externalThreadId: senderId,
-        customerName: `${platform === 'instagram' ? 'IG' : 'FB'} User ${senderId.slice(-4)}`,
+        customerName,
         customerHandle: senderId,
-        body: text,
+        body: text || fallbackBody,
+        mediaKey,
         externalMessageId: event.message?.mid ?? null,
       });
     }
