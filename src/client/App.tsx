@@ -127,9 +127,9 @@ let chimeAudioEl: HTMLAudioElement | null = null;
 function getChimeAudio(): HTMLAudioElement | null {
   try {
     if (!chimeAudioUrl) {
-      // Generate a crisp 2-tone PCM WAV chime in memory (no external file needed)
+      // Generate a longer, attention-grabbing 1.4s double-bell PCM WAV chime
       const sampleRate = 22050;
-      const duration = 0.45;
+      const duration = 1.4;
       const numSamples = Math.floor(sampleRate * duration);
       const buffer = new ArrayBuffer(44 + numSamples * 2);
       const view = new DataView(buffer);
@@ -152,13 +152,30 @@ function getChimeAudio(): HTMLAudioElement | null {
       writeStr(36, 'data');
       view.setUint32(40, numSamples * 2, true);
 
+      const notes = [
+        { start: 0.0, freq: 783.99, decay: 6 },
+        { start: 0.14, freq: 987.77, decay: 6 },
+        { start: 0.28, freq: 1174.66, decay: 4.5 },
+        { start: 0.62, freq: 783.99, decay: 6 },
+        { start: 0.76, freq: 987.77, decay: 6 },
+        { start: 0.9, freq: 1318.51, decay: 3.5 },
+      ];
+
       for (let i = 0; i < numSamples; i++) {
         const t = i / sampleRate;
-        const freq = t < 0.14 ? 880 : 1174.66;
-        const localT = t < 0.14 ? t : t - 0.14;
-        const env = Math.exp(-localT * 10);
-        const sample = Math.sin(2 * Math.PI * freq * localT) * env * 0.45;
-        view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
+        let sample = 0;
+        for (const n of notes) {
+          if (t >= n.start) {
+            const localT = t - n.start;
+            const env = Math.exp(-localT * n.decay);
+            sample += Math.sin(2 * Math.PI * n.freq * localT) * env * 0.35;
+          }
+        }
+        view.setInt16(
+          44 + i * 2,
+          Math.max(-1, Math.min(1, sample)) * 32767,
+          true
+        );
       }
 
       const blob = new Blob([buffer], { type: 'audio/wav' });
@@ -279,7 +296,7 @@ export function App() {
   const [alertsEnabled, setAlertsEnabled] = useState(
     () => localStorage.getItem('onedesk_alerts') === '1'
   );
-  const prevUnreadRef = useRef<number | null>(null);
+  const prevUnreadMsgsRef = useRef<number | null>(null);
 
   const [showSavedReplies, setShowSavedReplies] = useState(false);
   const [qrBusinessId, setQrBusinessId] = useState('mayas-flowers');
@@ -368,26 +385,21 @@ export function App() {
             q: searchQuery,
           }),
         ]);
-        const nextTotalUnread = boot.counts.reduce(
+        const nextTotalUnreadMsgs = boot.counts.reduce(
+          (sum, item) =>
+            sum + (item.unread_messages ?? item.unread_conversations ?? 0),
+          0
+        );
+        const nextTotalUnreadConvs = boot.counts.reduce(
           (sum, item) => sum + (item.unread_conversations || 0),
           0
         );
-        if (
+        let shouldAlert =
           alertsEnabled &&
-          prevUnreadRef.current !== null &&
-          nextTotalUnread > prevUnreadRef.current
-        ) {
-          playNotificationChime();
-          if (
-            'Notification' in window &&
-            Notification.permission === 'granted'
-          ) {
-            new Notification('New inquiry in OneDesk', {
-              body: `You have ${nextTotalUnread} unread inquiry conversation(s).`,
-            });
-          }
-        }
-        prevUnreadRef.current = nextTotalUnread;
+          prevUnreadMsgsRef.current !== null &&
+          nextTotalUnreadMsgs > prevUnreadMsgsRef.current;
+
+        prevUnreadMsgsRef.current = nextTotalUnreadMsgs;
 
         setCounts(boot.counts);
         setPlatformCounts(boot.platformCounts || []);
@@ -403,6 +415,22 @@ export function App() {
             const msgData = await fetchMessages(activeId);
             setActiveConv(msgData.conversation);
             setMessages(msgData.messages);
+            const newest = msgData.messages[msgData.messages.length - 1];
+            if (alertsEnabled && newest?.direction === 'inbound') {
+              shouldAlert = true;
+            }
+          }
+        }
+
+        if (shouldAlert) {
+          playNotificationChime();
+          if (
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            new Notification('New inquiry in OneDesk', {
+              body: `You have ${Math.max(1, nextTotalUnreadConvs)} unread inquiry conversation(s).`,
+            });
           }
         }
       } catch {
@@ -541,11 +569,21 @@ export function App() {
     [counts]
   );
 
+  const totalUnreadMsgs = useMemo(
+    () =>
+      counts.reduce(
+        (sum, item) =>
+          sum + (item.unread_messages ?? item.unread_conversations ?? 0),
+        0
+      ),
+    [counts]
+  );
+
   useEffect(() => {
-    prevUnreadRef.current = totalUnread;
+    prevUnreadMsgsRef.current = totalUnreadMsgs;
     const baseTitle = "OneDesk — Maya's Flower Shop & Apros Wellness Spa";
     document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
-  }, [totalUnread]);
+  }, [totalUnread, totalUnreadMsgs]);
 
   // Unlock HTMLAudioElement on first user tap/click after page reload
   useEffect(() => {

@@ -74,7 +74,8 @@ apiRouter.get('/bootstrap', async (c) => {
       c.env.DB.prepare(
         `SELECT business_id,
                 COUNT(*) as total_count,
-                SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) as unread_conversations
+                SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) as unread_conversations,
+                COALESCE(SUM(unread_count), 0) as unread_messages
          FROM conversations
          WHERE status != 'archived'
          GROUP BY business_id`
@@ -82,6 +83,7 @@ apiRouter.get('/bootstrap', async (c) => {
         business_id: string;
         total_count: number;
         unread_conversations: number;
+        unread_messages: number;
       }>(),
       c.env.DB.prepare(
         `SELECT c.business_id,

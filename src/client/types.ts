@@ -68,6 +68,7 @@ export interface BusinessCount {
   business_id: string;
   total_count: number;
   unread_conversations: number;
+  unread_messages?: number;
 }
 
 export interface PlatformCount {
