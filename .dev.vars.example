@@ -1,0 +1,18 @@
+# Copy this file to .dev.vars for local development (never commit .dev.vars)
+# Simple dashboard passcode (change this!)
+ADMIN_PASSCODE=apros-maya-2026
+
+# Meta (Facebook Messenger & Instagram)
+META_VERIFY_TOKEN=my_meta_webhook_verify_token
+META_APP_SECRET=
+
+# WhatsApp Cloud API (Apros Wellness Spa)
+WHATSAPP_VERIFY_TOKEN=my_whatsapp_verify_token
+WHATSAPP_ACCESS_TOKEN=
+
+# Telegram Bot API (Apros Wellness Spa)
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+
+# Resend (Optional, for sending email replies for free)
+RESEND_API_KEY=
