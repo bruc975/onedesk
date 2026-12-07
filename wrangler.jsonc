@@ -21,5 +21,8 @@
       "binding": "MEDIA_BUCKET",
       "bucket_name": "unified-inbox-media"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["0 * * * *"]
+  }
 }

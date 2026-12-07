@@ -68,4 +68,20 @@ export default {
       externalMessageId: message.headers.get('message-id'),
     });
   },
+
+  /**
+   * Hourly cron: automatically archive conversations inactive for > 48 hours
+   */
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    _ctx: ExecutionContext
+  ) {
+    await env.DB.prepare(
+      `UPDATE conversations
+       SET status = 'archived'
+       WHERE status != 'archived'
+         AND last_message_at <= datetime('now', '-48 hours')`
+    ).run();
+  },
 };
