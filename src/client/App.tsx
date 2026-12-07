@@ -484,25 +484,6 @@ export function App() {
             {activeBusiness ? activeBusiness.name : 'Sources'}
           </div>
           <div className="nav-list">
-            <button
-              className={`nav-item ${platformFilter === 'all' ? 'active' : ''}`}
-              onClick={() => {
-                setPlatformFilter('all');
-                setMobileMenuOpen(false);
-              }}
-            >
-              <span className="nav-item-left">
-                <MessageCircle size={15} />
-                <span>All</span>
-              </span>
-              {(counts.find((c) => c.business_id === businessFilter)
-                ?.unread_conversations || 0) > 0 && (
-                <span className="badge">
-                  {counts.find((c) => c.business_id === businessFilter)
-                    ?.unread_conversations || 0}
-                </span>
-              )}
-            </button>
             {availablePlatforms.map((plat) => {
               const platUnread =
                 platformCounts.find(
@@ -514,7 +495,7 @@ export function App() {
                   key={plat}
                   className={`nav-item ${platformFilter === plat ? 'active' : ''}`}
                   onClick={() => {
-                    setPlatformFilter(plat);
+                    setPlatformFilter(platformFilter === plat ? 'all' : plat);
                     setMobileMenuOpen(false);
                   }}
                 >
