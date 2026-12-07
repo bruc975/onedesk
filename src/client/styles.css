@@ -971,12 +971,13 @@ textarea {
   }
 
   .thread-customer-info h2 {
-    font-size: 14.5px;
+    font-size: 15px;
   }
 
-  .status-select {
-    padding: 6px 8px;
-    font-size: 12px;
+  .thread-header .avatar,
+  .thread-header .thread-customer-sub,
+  .thread-header .status-select {
+    display: none;
   }
 
   .messages-scroll {

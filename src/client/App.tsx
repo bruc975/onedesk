@@ -948,7 +948,6 @@ export function App() {
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     onPaste={handlePaste}
-                    placeholder={`Reply as ${activeConv.business_name} (or paste an image)...`}
                     rows={1}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
