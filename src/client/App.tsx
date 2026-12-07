@@ -192,14 +192,19 @@ function getChimeAudio(): HTMLAudioElement | null {
   }
 }
 
-function playNotificationChime() {
+function playNotificationChime(onBlocked?: () => void) {
   try {
     const audio = getChimeAudio();
     if (!audio) return;
     audio.currentTime = 0;
-    audio.play().catch(() => {});
+    const p = audio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        onBlocked?.();
+      });
+    }
   } catch {
-    // Ignore audio playback errors
+    onBlocked?.();
   }
 }
 
@@ -296,7 +301,8 @@ export function App() {
   const [alertsEnabled, setAlertsEnabled] = useState(
     () => localStorage.getItem('onedesk_alerts') === '1'
   );
-  const prevUnreadMsgsRef = useRef<number | null>(null);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const prevCountsMapRef = useRef<Record<string, number> | null>(null);
 
   const [showSavedReplies, setShowSavedReplies] = useState(false);
   const [qrBusinessId, setQrBusinessId] = useState('mayas-flowers');
@@ -369,67 +375,98 @@ export function App() {
       .catch(() => {});
   }, [authReady, locked, businessFilter, platformFilter, statusFilter, searchQuery]);
 
-  // Smart 20-second auto-sync (only when tab is visible)
+  // Keep latest filter/active state in a ref so the 20s interval never resets
+  const liveStateRef = useRef({
+    businessFilter,
+    platformFilter,
+    statusFilter,
+    searchQuery,
+    activeId,
+    activeConv,
+    alertsEnabled,
+  });
+  liveStateRef.current = {
+    businessFilter,
+    platformFilter,
+    statusFilter,
+    searchQuery,
+    activeId,
+    activeConv,
+    alertsEnabled,
+  };
+
+  // Smart 20-second auto-sync (runs reliably across tabs & businesses)
   useEffect(() => {
     if (!authReady || locked) return;
 
     const syncNow = async () => {
-      if (document.visibilityState !== 'visible') return;
+      const state = liveStateRef.current;
       try {
         const [boot, convData] = await Promise.all([
           fetchBootstrap(),
           fetchConversations({
-            businessId: businessFilter,
-            platform: platformFilter,
-            status: statusFilter,
-            q: searchQuery,
+            businessId: state.businessFilter,
+            platform: state.platformFilter,
+            status: state.statusFilter,
+            q: state.searchQuery,
           }),
         ]);
-        const nextTotalUnreadMsgs = boot.counts.reduce(
-          (sum, item) =>
-            sum + (item.unread_messages ?? item.unread_conversations ?? 0),
-          0
-        );
-        const nextTotalUnreadConvs = boot.counts.reduce(
-          (sum, item) => sum + (item.unread_conversations || 0),
-          0
-        );
-        let shouldAlert =
-          alertsEnabled &&
-          prevUnreadMsgsRef.current !== null &&
-          nextTotalUnreadMsgs > prevUnreadMsgsRef.current;
 
-        prevUnreadMsgsRef.current = nextTotalUnreadMsgs;
+        const nextMap: Record<string, number> = {};
+        for (const item of boot.counts) {
+          nextMap[item.business_id] =
+            item.unread_messages ?? item.unread_conversations ?? 0;
+        }
+
+        const increasedBizIds: string[] = [];
+        if (state.alertsEnabled && prevCountsMapRef.current !== null) {
+          for (const [bizId, nextVal] of Object.entries(nextMap)) {
+            const prevVal = prevCountsMapRef.current[bizId] ?? 0;
+            if (nextVal > prevVal) {
+              increasedBizIds.push(bizId);
+            }
+          }
+        }
+        prevCountsMapRef.current = nextMap;
 
         setCounts(boot.counts);
         setPlatformCounts(boot.platformCounts || []);
         setConversations(convData.conversations);
 
-        if (activeId) {
-          const latest = convData.conversations.find((c) => c.id === activeId);
+        let activeInboundAlert = false;
+        if (state.activeId) {
+          const latest = convData.conversations.find(
+            (c) => c.id === state.activeId
+          );
           if (
             latest &&
-            activeConv &&
-            latest.last_message_at !== activeConv.last_message_at
+            state.activeConv &&
+            latest.last_message_at !== state.activeConv.last_message_at
           ) {
-            const msgData = await fetchMessages(activeId);
+            const msgData = await fetchMessages(state.activeId);
             setActiveConv(msgData.conversation);
             setMessages(msgData.messages);
             const newest = msgData.messages[msgData.messages.length - 1];
-            if (alertsEnabled && newest?.direction === 'inbound') {
-              shouldAlert = true;
+            if (state.alertsEnabled && newest?.direction === 'inbound') {
+              activeInboundAlert = true;
             }
           }
         }
 
-        if (shouldAlert) {
-          playNotificationChime();
+        if (increasedBizIds.length > 0 || activeInboundAlert) {
+          playNotificationChime(() => setSoundBlocked(true));
+          const targetBizId =
+            increasedBizIds[0] || state.activeConv?.business_id;
+          const bizName =
+            boot.businesses.find((b) => b.id === targetBizId)?.name ||
+            'OneDesk';
+          showToast(`New inquiry in ${bizName}!`);
           if (
             'Notification' in window &&
             Notification.permission === 'granted'
           ) {
-            new Notification('New inquiry in OneDesk', {
-              body: `You have ${Math.max(1, nextTotalUnreadConvs)} unread inquiry conversation(s).`,
+            new Notification(`New inquiry — ${bizName}`, {
+              body: 'Open OneDesk to view and reply.',
             });
           }
         }
@@ -450,17 +487,7 @@ export function App() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [
-    authReady,
-    locked,
-    businessFilter,
-    platformFilter,
-    statusFilter,
-    searchQuery,
-    activeId,
-    activeConv,
-    alertsEnabled,
-  ]);
+  }, [authReady, locked, showToast]);
 
   const openConversation = useCallback(async (id: string) => {
     setActiveId(id);
@@ -569,27 +596,25 @@ export function App() {
     [counts]
   );
 
-  const totalUnreadMsgs = useMemo(
-    () =>
-      counts.reduce(
-        (sum, item) =>
-          sum + (item.unread_messages ?? item.unread_conversations ?? 0),
-        0
-      ),
-    [counts]
-  );
-
   useEffect(() => {
-    prevUnreadMsgsRef.current = totalUnreadMsgs;
+    if (prevCountsMapRef.current === null && counts.length > 0) {
+      const initialMap: Record<string, number> = {};
+      for (const item of counts) {
+        initialMap[item.business_id] =
+          item.unread_messages ?? item.unread_conversations ?? 0;
+      }
+      prevCountsMapRef.current = initialMap;
+    }
     const baseTitle = "OneDesk — Maya's Flower Shop & Apros Wellness Spa";
     document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
-  }, [totalUnread, totalUnreadMsgs]);
+  }, [totalUnread, counts]);
 
   // Unlock HTMLAudioElement on first user tap/click after page reload
   useEffect(() => {
     if (!alertsEnabled) return;
     const unlock = () => {
       getChimeAudio();
+      setSoundBlocked(false);
     };
     window.addEventListener('pointerdown', unlock, { once: true });
     return () => window.removeEventListener('pointerdown', unlock);
@@ -598,7 +623,8 @@ export function App() {
   async function toggleAlerts() {
     const next = !alertsEnabled;
     if (next) {
-      playNotificationChime();
+      playNotificationChime(() => setSoundBlocked(true));
+      setSoundBlocked(false);
       localStorage.setItem('onedesk_alerts', '1');
       setAlertsEnabled(true);
       showToast('New inquiry sound & alerts enabled');
@@ -608,6 +634,7 @@ export function App() {
     } else {
       localStorage.removeItem('onedesk_alerts');
       setAlertsEnabled(false);
+      setSoundBlocked(false);
       showToast('Alerts muted');
     }
   }
@@ -1909,6 +1936,19 @@ export function App() {
             <span>More</span>
           </button>
         </nav>
+      )}
+
+      {soundBlocked && alertsEnabled && (
+        <button
+          type="button"
+          className="sound-unlock-banner"
+          onClick={() => {
+            setSoundBlocked(false);
+            playNotificationChime();
+          }}
+        >
+          <Bell size={15} /> Tap to enable sound alerts for this session
+        </button>
       )}
 
       {toast && <div className="toast">{toast}</div>}

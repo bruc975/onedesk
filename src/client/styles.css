@@ -935,6 +935,26 @@ textarea {
   z-index: 60;
 }
 
+.sound-unlock-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0d9488;
+  color: #ffffff;
+  border: none;
+  border-radius: 999px;
+  padding: 9px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 10px 25px rgba(13, 148, 136, 0.35);
+  cursor: pointer;
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .mobile-back,
 .mobile-menu-btn,
 .mobile-close-btn,
