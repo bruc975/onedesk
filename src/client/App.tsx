@@ -302,6 +302,7 @@ export function App() {
     () => localStorage.getItem('onedesk_alerts') === '1'
   );
   const [soundBlocked, setSoundBlocked] = useState(false);
+  const [hasUnseenAlert, setHasUnseenAlert] = useState(false);
   const prevCountsMapRef = useRef<Record<string, number> | null>(null);
 
   const [showSavedReplies, setShowSavedReplies] = useState(false);
@@ -455,6 +456,9 @@ export function App() {
 
         if (increasedBizIds.length > 0 || activeInboundAlert) {
           playNotificationChime(() => setSoundBlocked(true));
+          if (document.visibilityState !== 'visible') {
+            setHasUnseenAlert(true);
+          }
           const targetBizId =
             increasedBizIds[0] || state.activeConv?.business_id;
           const bizName =
@@ -465,9 +469,15 @@ export function App() {
             'Notification' in window &&
             Notification.permission === 'granted'
           ) {
-            new Notification(`New inquiry — ${bizName}`, {
-              body: 'Open OneDesk to view and reply.',
+            const n = new Notification(`New inquiry — ${bizName}`, {
+              body: 'Click to open OneDesk and reply.',
+              requireInteraction: true,
+              tag: `onedesk-${targetBizId || 'new'}`,
             });
+            n.onclick = () => {
+              window.focus();
+              n.close();
+            };
           }
         }
       } catch {
@@ -475,16 +485,33 @@ export function App() {
       }
     };
 
-    const intervalId = window.setInterval(syncNow, 20_000);
+    // Use an inline Web Worker timer so background tabs aren't throttled
+    let timerWorker: Worker | null = null;
+    let fallbackIntervalId: number | null = null;
+    try {
+      const workerBlob = new Blob(
+        ['setInterval(() => postMessage("tick"), 20000);'],
+        { type: 'application/javascript' }
+      );
+      timerWorker = new Worker(URL.createObjectURL(workerBlob));
+      timerWorker.onmessage = () => {
+        syncNow();
+      };
+    } catch {
+      fallbackIntervalId = window.setInterval(syncNow, 20_000);
+    }
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
+        setHasUnseenAlert(false);
         syncNow();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
-      window.clearInterval(intervalId);
+      if (timerWorker) timerWorker.terminate();
+      if (fallbackIntervalId !== null) window.clearInterval(fallbackIntervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [authReady, locked, showToast]);
@@ -606,8 +633,21 @@ export function App() {
       prevCountsMapRef.current = initialMap;
     }
     const baseTitle = "OneDesk — Maya's Flower Shop & Apros Wellness Spa";
-    document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
-  }, [totalUnread, counts]);
+    const normalTitle = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
+    if (!hasUnseenAlert) {
+      document.title = normalTitle;
+      return;
+    }
+    let flip = false;
+    const flashId = window.setInterval(() => {
+      flip = !flip;
+      document.title = flip ? '🔴 NEW INQUIRY — OneDesk' : normalTitle;
+    }, 1000);
+    return () => {
+      window.clearInterval(flashId);
+      document.title = normalTitle;
+    };
+  }, [totalUnread, counts, hasUnseenAlert]);
 
   // Unlock HTMLAudioElement on first user tap/click after page reload
   useEffect(() => {
@@ -627,14 +667,27 @@ export function App() {
       setSoundBlocked(false);
       localStorage.setItem('onedesk_alerts', '1');
       setAlertsEnabled(true);
-      showToast('New inquiry sound & alerts enabled');
-      if ('Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission().catch(() => {});
+      if ('Notification' in window) {
+        if (Notification.permission === 'denied') {
+          showToast('Sound ON — enable browser notifications in site settings for popups');
+        } else if (Notification.permission === 'default') {
+          const perm = await Notification.requestPermission().catch(() => 'default');
+          showToast(
+            perm === 'granted'
+              ? 'Sound & browser popups enabled!'
+              : 'Sound ON (allow popups in browser for banners)'
+          );
+        } else {
+          showToast('Sound & browser popups enabled!');
+        }
+      } else {
+        showToast('Sound alerts enabled');
       }
     } else {
       localStorage.removeItem('onedesk_alerts');
       setAlertsEnabled(false);
       setSoundBlocked(false);
+      setHasUnseenAlert(false);
       showToast('Alerts muted');
     }
   }
