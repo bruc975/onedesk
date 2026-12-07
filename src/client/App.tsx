@@ -121,25 +121,51 @@ function formatDateDivider(iso: string) {
   });
 }
 
-function playNotificationChime() {
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.35);
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playNotificationChime() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66]; // A5 -> D6 crisp two-tone chime
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.13;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.24, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
   } catch {
     // Ignore audio context errors
   }
@@ -413,16 +439,28 @@ export function App() {
     document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
   }, [totalUnread]);
 
+  // Unlock shared AudioContext on first user tap/click after page reload
+  useEffect(() => {
+    if (!alertsEnabled) return;
+    const unlock = () => {
+      getAudioContext();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, [alertsEnabled]);
+
   async function toggleAlerts() {
     const next = !alertsEnabled;
     if (next) {
-      if ('Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission().catch(() => {});
-      }
+      // Unlock & play synchronously inside the click gesture before any await
+      getAudioContext();
       playNotificationChime();
       localStorage.setItem('onedesk_alerts', '1');
       setAlertsEnabled(true);
       showToast('New inquiry sound & alerts enabled');
+      if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {});
+      }
     } else {
       localStorage.removeItem('onedesk_alerts');
       setAlertsEnabled(false);
