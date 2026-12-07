@@ -643,18 +643,13 @@ export function App() {
       <section className={`conv-pane ${activeId ? 'hidden-mobile' : ''}`}>
         <div className="conv-header">
           <div className="conv-header-top">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <button
-                className="btn-icon mobile-menu-btn"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="Open menu"
-                style={{ padding: 6 }}
-              >
-                <Menu size={16} />
-                {totalUnread > 0 && (
-                  <span className="mobile-menu-badge">{totalUnread}</span>
-                )}
-              </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {activeBusiness && (
+                <span
+                  className="dot"
+                  style={{ background: activeBusiness.accent_color }}
+                />
+              )}
               <div>
                 <span className="conv-header-title">
                   {activeBusiness ? activeBusiness.name : 'Inquiries'}
@@ -690,6 +685,30 @@ export function App() {
               </button>
             ))}
           </div>
+
+          {availablePlatforms.length > 0 && (
+            <div className="mobile-channel-pills">
+              {availablePlatforms.map((plat) => {
+                const platUnread =
+                  platformCounts.find(
+                    (pc) =>
+                      pc.business_id === businessFilter && pc.platform === plat
+                  )?.unread_conversations || 0;
+                return (
+                  <button
+                    key={plat}
+                    className={`pill ${platformFilter === plat ? 'active' : ''}`}
+                    onClick={() =>
+                      setPlatformFilter(platformFilter === plat ? 'all' : plat)
+                    }
+                  >
+                    {PLATFORM_LABELS[plat]}
+                    {platUnread > 0 ? ` (${platUnread})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="conv-list">
@@ -1283,6 +1302,67 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
           />
         </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (shown on inquiry list) */}
+      {!activeId && (
+        <nav className="mobile-bottom-bar" aria-label="Mobile navigation">
+          {businesses.map((biz) => {
+            const unread =
+              counts.find((c) => c.business_id === biz.id)
+                ?.unread_conversations || 0;
+            const isMaya = biz.id === 'mayas-flowers';
+            return (
+              <button
+                key={biz.id}
+                type="button"
+                className={`mobile-tab ${businessFilter === biz.id ? 'active' : ''}`}
+                onClick={() => {
+                  setBusinessFilter(biz.id);
+                  setPlatformFilter('all');
+                }}
+              >
+                {isMaya ? (
+                  <Flower2
+                    size={18}
+                    color={
+                      businessFilter === biz.id ? biz.accent_color : 'currentColor'
+                    }
+                  />
+                ) : (
+                  <Sparkles
+                    size={18}
+                    color={
+                      businessFilter === biz.id ? biz.accent_color : 'currentColor'
+                    }
+                  />
+                )}
+                <span>{isMaya ? "Maya's" : 'Apros'}</span>
+                {unread > 0 && (
+                  <span className="mobile-tab-badge">{unread}</span>
+                )}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            className="mobile-tab"
+            onClick={() => openSavedRepliesModal(businessFilter)}
+          >
+            <Zap size={18} />
+            <span>Replies</span>
+          </button>
+
+          <button
+            type="button"
+            className="mobile-tab"
+            onClick={() => setMobileMenuOpen(true)}
+          >
+            <Menu size={18} />
+            <span>More</span>
+          </button>
+        </nav>
       )}
 
       {toast && <div className="toast">{toast}</div>}

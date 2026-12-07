@@ -853,7 +853,9 @@ textarea {
 .mobile-back,
 .mobile-menu-btn,
 .mobile-close-btn,
-.sidebar-backdrop {
+.sidebar-backdrop,
+.mobile-bottom-bar,
+.mobile-channel-pills {
   display: none;
 }
 
@@ -886,20 +888,64 @@ textarea {
     z-index: 40;
   }
 
-  .mobile-menu-btn,
   .mobile-close-btn,
   .mobile-back {
     display: inline-flex;
   }
 
-  .mobile-menu-btn {
-    position: relative;
+  .mobile-channel-pills {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
   }
 
-  .mobile-menu-badge {
+  .conv-pane {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  .mobile-bottom-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    z-index: 35;
+  }
+
+  .mobile-tab {
+    position: relative;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 2px;
+  }
+
+  .mobile-tab.active {
+    color: var(--text);
+    background: var(--surface-muted);
+  }
+
+  .mobile-tab-badge {
     position: absolute;
-    top: -5px;
-    right: -6px;
+    top: 3px;
+    right: calc(50% - 18px);
     background: #e11d48;
     color: #ffffff;
     font-size: 10px;
@@ -942,7 +988,7 @@ textarea {
   }
 
   .composer-wrap {
-    padding: 8px 12px 12px;
+    padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
   }
 
   .composer-textarea,
