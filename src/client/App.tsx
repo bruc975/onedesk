@@ -167,7 +167,7 @@ function getChimeAudio(): HTMLAudioElement | null {
 
     if (!chimeAudioEl) {
       chimeAudioEl = new Audio(chimeAudioUrl);
-      chimeAudioEl.volume = 0.85;
+      chimeAudioEl.volume = 1.0;
     }
     return chimeAudioEl;
   } catch {
