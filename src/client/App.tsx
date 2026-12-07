@@ -396,7 +396,7 @@ export function App() {
     alertsEnabled,
   };
 
-  // Smart 20-second auto-sync (runs reliably across tabs & businesses)
+  // Smart 10-second auto-sync (runs reliably across tabs & businesses)
   useEffect(() => {
     if (!authReady || locked) return;
 
@@ -490,7 +490,7 @@ export function App() {
     let fallbackIntervalId: number | null = null;
     try {
       const workerBlob = new Blob(
-        ['setInterval(() => postMessage("tick"), 20000);'],
+        ['setInterval(() => postMessage("tick"), 10000);'],
         { type: 'application/javascript' }
       );
       timerWorker = new Worker(URL.createObjectURL(workerBlob));
@@ -498,7 +498,7 @@ export function App() {
         syncNow();
       };
     } catch {
-      fallbackIntervalId = window.setInterval(syncNow, 20_000);
+      fallbackIntervalId = window.setInterval(syncNow, 10_000);
     }
 
     const onVisibility = () => {
