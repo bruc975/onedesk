@@ -130,6 +130,31 @@ export async function createChannel(payload: {
   });
 }
 
+export async function updateChannel(
+  id: string,
+  payload: {
+    accountName: string;
+    externalId: string;
+    accessToken?: string;
+  }
+) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/channels/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteChannel(id: string) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/channels/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+}
+
 export async function uploadMedia(file: File) {
   const form = new FormData();
   form.append('file', file);

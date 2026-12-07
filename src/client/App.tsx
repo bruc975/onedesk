@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Flower2,
   Globe,
   Lock,
@@ -22,6 +24,7 @@ import {
   checkHealth,
   createChannel,
   createQuickReply,
+  deleteChannel,
   deleteQuickReply,
   fetchBootstrap,
   fetchConversations,
@@ -30,6 +33,7 @@ import {
   sendReply,
   setPasscodeToken,
   simulateWebsiteInquiry,
+  updateChannel,
   updateConversationStatus,
   updateQuickReply,
   uploadMedia,
@@ -65,10 +69,80 @@ const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'archived', label: 'Archived' },
 ];
 
-function formatTime(iso: string) {
+function parseUtcDate(iso: string) {
   const date = new Date(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
-  if (Number.isNaN(date.getTime())) return iso;
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function getDayKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatTime(iso: string) {
+  const date = parseUtcDate(iso);
+  if (!date) return iso;
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatListTime(iso: string) {
+  const date = parseUtcDate(iso);
+  if (!date) return iso;
+  const now = new Date();
+  if (getDayKey(date) === getDayKey(now)) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (getDayKey(date) === getDayKey(yesterday)) {
+    return 'Yesterday';
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  return date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function formatDateDivider(iso: string) {
+  const date = parseUtcDate(iso);
+  if (!date) return '';
+  const now = new Date();
+  if (getDayKey(date) === getDayKey(now)) return 'Today';
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (getDayKey(date) === getDayKey(yesterday)) return 'Yesterday';
+  return date.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function playNotificationChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {
+    // Ignore audio context errors
+  }
 }
 
 function getInitials(name: string) {
@@ -116,10 +190,16 @@ export function App() {
   const [showAddChannel, setShowAddChannel] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [newChBusiness, setNewChBusiness] = useState('mayas-flowers');
+  const [chEditingId, setChEditingId] = useState<string | null>(null);
   const [newChPlatform, setNewChPlatform] = useState<Platform>('facebook');
   const [newChName, setNewChName] = useState('');
   const [newChExternalId, setNewChExternalId] = useState('');
   const [newChToken, setNewChToken] = useState('');
+
+  const [alertsEnabled, setAlertsEnabled] = useState(
+    () => localStorage.getItem('onedesk_alerts') === '1'
+  );
+  const prevUnreadRef = useRef<number | null>(null);
 
   const [showSavedReplies, setShowSavedReplies] = useState(false);
   const [qrBusinessId, setQrBusinessId] = useState('mayas-flowers');
@@ -208,6 +288,27 @@ export function App() {
             q: searchQuery,
           }),
         ]);
+        const nextTotalUnread = boot.counts.reduce(
+          (sum, item) => sum + (item.unread_conversations || 0),
+          0
+        );
+        if (
+          alertsEnabled &&
+          prevUnreadRef.current !== null &&
+          nextTotalUnread > prevUnreadRef.current
+        ) {
+          playNotificationChime();
+          if (
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            new Notification('New inquiry in OneDesk', {
+              body: `You have ${nextTotalUnread} unread inquiry conversation(s).`,
+            });
+          }
+        }
+        prevUnreadRef.current = nextTotalUnread;
+
         setCounts(boot.counts);
         setPlatformCounts(boot.platformCounts || []);
         setConversations(convData.conversations);
@@ -250,6 +351,7 @@ export function App() {
     searchQuery,
     activeId,
     activeConv,
+    alertsEnabled,
   ]);
 
   const openConversation = useCallback(async (id: string) => {
@@ -279,6 +381,18 @@ export function App() {
     return quickReplies.filter((qr) => qr.business_id === activeConv.business_id);
   }, [quickReplies, activeConv]);
 
+  const slashQuery = replyText.startsWith('/')
+    ? replyText.slice(1).toLowerCase()
+    : null;
+  const filteredSlashReplies = useMemo(() => {
+    if (slashQuery === null) return [];
+    return activeQuickReplies.filter(
+      (qr) =>
+        qr.title.toLowerCase().includes(slashQuery) ||
+        qr.body.toLowerCase().includes(slashQuery)
+    );
+  }, [activeQuickReplies, slashQuery]);
+
   const activeBusiness = useMemo(
     () => businesses.find((b) => b.id === businessFilter) || businesses[0] || null,
     [businesses, businessFilter]
@@ -294,9 +408,27 @@ export function App() {
   );
 
   useEffect(() => {
+    prevUnreadRef.current = totalUnread;
     const baseTitle = "OneDesk — Maya's Flower Shop & Apros Wellness Spa";
     document.title = totalUnread > 0 ? `(${totalUnread}) ${baseTitle}` : baseTitle;
   }, [totalUnread]);
+
+  async function toggleAlerts() {
+    const next = !alertsEnabled;
+    if (next) {
+      if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {});
+      }
+      playNotificationChime();
+      localStorage.setItem('onedesk_alerts', '1');
+      setAlertsEnabled(true);
+      showToast('New inquiry sound & alerts enabled');
+    } else {
+      localStorage.removeItem('onedesk_alerts');
+      setAlertsEnabled(false);
+      showToast('Alerts muted');
+    }
+  }
 
   async function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
@@ -446,24 +578,59 @@ export function App() {
     }
   }
 
+  function openChannelsModal(bizId?: string) {
+    setNewChBusiness(bizId || businessFilter || 'mayas-flowers');
+    setChEditingId(null);
+    setNewChPlatform('facebook');
+    setNewChName('');
+    setNewChExternalId('');
+    setNewChToken('');
+    setShowAddChannel(true);
+  }
+
   async function handleAddChannel(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await createChannel({
-        businessId: newChBusiness,
-        platform: newChPlatform,
-        accountName: newChName,
-        externalId: newChExternalId,
-        accessToken: newChToken || undefined,
-      });
-      setShowAddChannel(false);
+      if (chEditingId) {
+        await updateChannel(chEditingId, {
+          accountName: newChName,
+          externalId: newChExternalId,
+          accessToken: newChToken || undefined,
+        });
+        showToast('Channel updated!');
+      } else {
+        await createChannel({
+          businessId: newChBusiness,
+          platform: newChPlatform,
+          accountName: newChName,
+          externalId: newChExternalId,
+          accessToken: newChToken || undefined,
+        });
+        showToast('Channel connected!');
+      }
+      setChEditingId(null);
       setNewChName('');
       setNewChExternalId('');
       setNewChToken('');
       await loadAll();
-      showToast('Channel connected!');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to connect channel');
+      showToast(err instanceof Error ? err.message : 'Failed to save channel');
+    }
+  }
+
+  async function handleDeleteChannel(id: string) {
+    try {
+      await deleteChannel(id);
+      if (chEditingId === id) {
+        setChEditingId(null);
+        setNewChName('');
+        setNewChExternalId('');
+        setNewChToken('');
+      }
+      await loadAll();
+      showToast('Channel removed');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to remove channel');
     }
   }
 
@@ -630,10 +797,10 @@ export function App() {
             className="btn-sidebar"
             onClick={() => {
               setMobileMenuOpen(false);
-              setShowAddChannel(true);
+              openChannelsModal(businessFilter);
             }}
           >
-            <Plus size={14} /> Connect Channel
+            <Plus size={14} /> Manage Channels
           </button>
         </div>
       </aside>
@@ -656,14 +823,27 @@ export function App() {
                 <span className="conv-count-pill">{conversations.length}</span>
               </div>
             </div>
-            <button
-              className="btn-icon"
-              onClick={() => loadAll()}
-              title="Refresh inquiries"
-              style={{ padding: 6 }}
-            >
-              <RefreshCw size={14} />
-            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                className="btn-icon"
+                onClick={toggleAlerts}
+                title={alertsEnabled ? 'Mute inquiry alerts' : 'Enable sound alerts'}
+                style={{
+                  padding: 6,
+                  color: alertsEnabled ? '#0d9488' : undefined,
+                }}
+              >
+                {alertsEnabled ? <Bell size={14} /> : <BellOff size={14} />}
+              </button>
+              <button
+                className="btn-icon"
+                onClick={() => loadAll()}
+                title="Refresh inquiries"
+                style={{ padding: 6 }}
+              >
+                <RefreshCw size={14} />
+              </button>
+            </div>
           </div>
           <div className="search-box">
             <Search size={14} color="#64748b" />
@@ -758,7 +938,7 @@ export function App() {
                         )}
                       </span>
                       <span className="conv-time">
-                        {formatTime(conv.last_message_at)}
+                        {formatListTime(conv.last_message_at)}
                       </span>
                     </div>
 
@@ -862,35 +1042,53 @@ export function App() {
                 · {activeConv.business_name}
               </div>
 
-              {messages.map((msg) => {
+              {messages.map((msg, idx) => {
+                const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                const currDate = parseUtcDate(msg.created_at);
+                const prevDate = prevMsg
+                  ? parseUtcDate(prevMsg.created_at)
+                  : null;
+                const showDateDivider =
+                  currDate &&
+                  (!prevDate || getDayKey(currDate) !== getDayKey(prevDate));
                 const hidePlaceholderText =
                   Boolean(msg.media_key) &&
                   (msg.body === '[Image]' || msg.body === '[Attachment]');
                 return (
-                  <div key={msg.id} className={`msg-row ${msg.direction}`}>
-                    <div
-                      className="msg-bubble"
-                      style={
-                        msg.direction === 'outbound' &&
-                        activeConv.business_accent
-                          ? { background: activeConv.business_accent }
-                          : undefined
-                      }
-                    >
-                      {!hidePlaceholderText && <div>{msg.body}</div>}
-                      {msg.media_key && (
-                        <img
-                          className="msg-media"
-                          src={`/media/${msg.media_key}`}
-                          alt="Attachment"
-                          onClick={() =>
-                            setLightboxUrl(`/media/${msg.media_key}`)
-                          }
-                        />
-                      )}
-                    </div>
-                    <div className="msg-meta">
-                      {msg.sender_name} · {formatTime(msg.created_at)}
+                  <div
+                    key={msg.id}
+                    style={{ display: 'flex', flexDirection: 'column' }}
+                  >
+                    {showDateDivider && (
+                      <div className="date-divider">
+                        {formatDateDivider(msg.created_at)}
+                      </div>
+                    )}
+                    <div className={`msg-row ${msg.direction}`}>
+                      <div
+                        className="msg-bubble"
+                        style={
+                          msg.direction === 'outbound' &&
+                          activeConv.business_accent
+                            ? { background: activeConv.business_accent }
+                            : undefined
+                        }
+                      >
+                        {!hidePlaceholderText && <div>{msg.body}</div>}
+                        {msg.media_key && (
+                          <img
+                            className="msg-media"
+                            src={`/media/${msg.media_key}`}
+                            alt="Attachment"
+                            onClick={() =>
+                              setLightboxUrl(`/media/${msg.media_key}`)
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="msg-meta">
+                        {msg.sender_name} · {formatTime(msg.created_at)}
+                      </div>
                     </div>
                   </div>
                 );
@@ -900,6 +1098,22 @@ export function App() {
 
             <div className="composer-wrap">
               <div className="composer-card">
+                {slashQuery !== null && filteredSlashReplies.length > 0 && (
+                  <div className="slash-menu">
+                    {filteredSlashReplies.map((qr) => (
+                      <button
+                        key={qr.id}
+                        type="button"
+                        className="slash-item"
+                        onClick={() => setReplyText(qr.body)}
+                      >
+                        <span className="slash-item-title">⚡ {qr.title}</span>
+                        <span className="slash-item-body">{qr.body}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="quick-replies-bar">
                   {activeQuickReplies.map((qr) => (
                     <button
@@ -959,6 +1173,16 @@ export function App() {
                     onPaste={handlePaste}
                     rows={1}
                     onKeyDown={(e) => {
+                      if (
+                        slashQuery !== null &&
+                        filteredSlashReplies.length > 0 &&
+                        (e.key === 'Tab' ||
+                          (e.key === 'Enter' && !e.shiftKey))
+                      ) {
+                        e.preventDefault();
+                        setReplyText(filteredSlashReplies[0].body);
+                        return;
+                      }
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         handleSendReply(e);
@@ -1047,26 +1271,46 @@ export function App() {
         </div>
       )}
 
-      {/* Connect Channel Modal */}
+      {/* Manage Channels Modal */}
       {showAddChannel && (
         <div
           className="modal-backdrop"
           onClick={() => setShowAddChannel(false)}
         >
-          <form
+          <div
             className="modal-card"
             onClick={(e) => e.stopPropagation()}
-            onSubmit={handleAddChannel}
+            style={{ maxWidth: 540 }}
           >
-            <h3 style={{ margin: 0 }}>Connect a Channel</h3>
-            <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
-              Link a social page, messaging account, or email address to a business.
-            </p>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <h3 style={{ margin: 0 }}>Manage Channels</h3>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setShowAddChannel(false)}
+                style={{ padding: 6 }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
             <div className="field">
               <label>Business</label>
               <select
                 value={newChBusiness}
-                onChange={(e) => setNewChBusiness(e.target.value)}
+                onChange={(e) => {
+                  setNewChBusiness(e.target.value);
+                  setChEditingId(null);
+                  setNewChName('');
+                  setNewChExternalId('');
+                  setNewChToken('');
+                }}
               >
                 {businesses.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -1075,60 +1319,166 @@ export function App() {
                 ))}
               </select>
             </div>
-            <div className="field">
-              <label>Channel Type</label>
-              <select
-                value={newChPlatform}
-                onChange={(e) => setNewChPlatform(e.target.value as Platform)}
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                maxHeight: 200,
+                overflowY: 'auto',
+              }}
+            >
+              {channels
+                .filter((ch) => ch.business_id === newChBusiness)
+                .map((ch) => (
+                  <div key={ch.id} className="saved-reply-item">
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 13,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          {PLATFORM_LABELS[ch.platform]} · {ch.account_name}
+                        </span>
+                        {ch.has_token === 1 && (
+                          <span className="token-pill">Key saved</span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: '#64748b',
+                          marginTop: 2,
+                        }}
+                      >
+                        ID: {ch.external_id}
+                      </div>
+                    </div>
+                    <div className="saved-reply-actions">
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title="Edit"
+                        style={{ padding: 6 }}
+                        onClick={() => {
+                          setChEditingId(ch.id);
+                          setNewChPlatform(ch.platform);
+                          setNewChName(ch.account_name);
+                          setNewChExternalId(ch.external_id);
+                          setNewChToken('');
+                        }}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title="Delete"
+                        style={{ padding: 6, color: '#e11d48' }}
+                        onClick={() => handleDeleteChannel(ch.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <form
+              onSubmit={handleAddChannel}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                paddingTop: 10,
+                borderTop: '1px solid #e5e7eb',
+              }}
+            >
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {chEditingId ? 'Edit Channel' : 'Connect New Channel'}
+              </div>
+              {!chEditingId && (
+                <div className="field">
+                  <label>Channel Type</label>
+                  <select
+                    value={newChPlatform}
+                    onChange={(e) =>
+                      setNewChPlatform(e.target.value as Platform)
+                    }
+                  >
+                    <option value="website">Website Form</option>
+                    <option value="email">Email</option>
+                    <option value="facebook">Facebook Messenger</option>
+                    <option value="instagram">Instagram DMs</option>
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="telegram">Telegram</option>
+                  </select>
+                </div>
+              )}
+              <div className="field">
+                <label>Display Name</label>
+                <input
+                  value={newChName}
+                  onChange={(e) => setNewChName(e.target.value)}
+                  placeholder="e.g. Apros Spa Instagram"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Page / Account ID or Email Address</label>
+                <input
+                  value={newChExternalId}
+                  onChange={(e) => setNewChExternalId(e.target.value)}
+                  placeholder="e.g. hello@aproswellness.com"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>
+                  {chEditingId
+                    ? 'New Connection Key (leave blank to keep existing)'
+                    : 'Connection Key (Optional)'}
+                </label>
+                <input
+                  type="password"
+                  value={newChToken}
+                  onChange={(e) => setNewChToken(e.target.value)}
+                  placeholder={
+                    chEditingId
+                      ? 'Leave blank to keep current key'
+                      : 'Needed only for sending replies'
+                  }
+                />
+              </div>
+              <div
+                style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}
               >
-                <option value="website">Website Form</option>
-                <option value="email">Email</option>
-                <option value="facebook">Facebook Messenger</option>
-                <option value="instagram">Instagram DMs</option>
-                <option value="whatsapp">WhatsApp</option>
-                <option value="telegram">Telegram</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Display Name</label>
-              <input
-                value={newChName}
-                onChange={(e) => setNewChName(e.target.value)}
-                placeholder="e.g. Apros Spa Instagram"
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Page / Account ID or Email Address</label>
-              <input
-                value={newChExternalId}
-                onChange={(e) => setNewChExternalId(e.target.value)}
-                placeholder="e.g. hello@aproswellness.com"
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Connection Key (Optional)</label>
-              <input
-                type="password"
-                value={newChToken}
-                onChange={(e) => setNewChToken(e.target.value)}
-                placeholder="Needed only for sending replies"
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="pill"
-                onClick={() => setShowAddChannel(false)}
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary">
-                Save Channel
-              </button>
-            </div>
-          </form>
+                {chEditingId && (
+                  <button
+                    type="button"
+                    className="pill"
+                    onClick={() => {
+                      setChEditingId(null);
+                      setNewChName('');
+                      setNewChExternalId('');
+                      setNewChToken('');
+                    }}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+                <button type="submit" className="btn-primary">
+                  {chEditingId ? 'Update Channel' : 'Save Channel'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

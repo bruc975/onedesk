@@ -27,6 +27,7 @@ export interface Channel {
   account_name: string;
   external_id: string;
   is_active: number;
+  has_token?: number;
 }
 
 export interface Conversation {

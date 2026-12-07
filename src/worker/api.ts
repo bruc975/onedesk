@@ -63,8 +63,11 @@ apiRouter.get('/bootstrap', async (c) => {
     await Promise.all([
       c.env.DB.prepare('SELECT * FROM businesses ORDER BY name ASC').all<BusinessRow>(),
       c.env.DB.prepare(
-        'SELECT id, business_id, platform, account_name, external_id, is_active, created_at FROM channels ORDER BY business_id, platform'
-      ).all<Omit<ChannelRow, 'access_token'>>(),
+        `SELECT id, business_id, platform, account_name, external_id, is_active, created_at,
+                CASE WHEN access_token IS NOT NULL AND access_token != '' THEN 1 ELSE 0 END AS has_token
+         FROM channels
+         ORDER BY business_id, platform`
+      ).all<Omit<ChannelRow, 'access_token'> & { has_token: number }>(),
       c.env.DB.prepare(
         'SELECT * FROM quick_replies ORDER BY business_id, title'
       ).all<QuickReplyRow>(),
@@ -277,6 +280,48 @@ apiRouter.post('/channels', async (c) => {
   return c.json({ ok: true, id }, 201);
 });
 
+apiRouter.patch('/channels/:id', async (c) => {
+  const id = c.req.param('id');
+  const { accountName, externalId, accessToken } = await c.req.json<{
+    accountName?: string;
+    externalId?: string;
+    accessToken?: string;
+  }>();
+
+  if (!accountName?.trim() || !externalId?.trim()) {
+    return c.json(
+      { error: 'accountName and externalId are required' },
+      400
+    );
+  }
+
+  if (accessToken !== undefined && accessToken.trim() !== '') {
+    await c.env.DB.prepare(
+      `UPDATE channels
+       SET account_name = ?, external_id = ?, access_token = ?
+       WHERE id = ?`
+    )
+      .bind(accountName.trim(), externalId.trim(), accessToken.trim(), id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE channels
+       SET account_name = ?, external_id = ?
+       WHERE id = ?`
+    )
+      .bind(accountName.trim(), externalId.trim(), id)
+      .run();
+  }
+
+  return c.json({ ok: true });
+});
+
+apiRouter.delete('/channels/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM channels WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
 apiRouter.post('/quick-replies', async (c) => {
   const { businessId, title, body } = await c.req.json<{
     businessId?: string;
@@ -296,6 +341,48 @@ apiRouter.post('/quick-replies', async (c) => {
     .run();
 
   return c.json({ ok: true, id }, 201);
+});
+
+apiRouter.patch('/channels/:id', async (c) => {
+  const id = c.req.param('id');
+  const { accountName, externalId, accessToken } = await c.req.json<{
+    accountName?: string;
+    externalId?: string;
+    accessToken?: string;
+  }>();
+
+  if (!accountName?.trim() || !externalId?.trim()) {
+    return c.json(
+      { error: 'accountName and externalId are required' },
+      400
+    );
+  }
+
+  if (accessToken !== undefined && accessToken.trim() !== '') {
+    await c.env.DB.prepare(
+      `UPDATE channels
+       SET account_name = ?, external_id = ?, access_token = ?
+       WHERE id = ?`
+    )
+      .bind(accountName.trim(), externalId.trim(), accessToken.trim(), id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE channels
+       SET account_name = ?, external_id = ?
+       WHERE id = ?`
+    )
+      .bind(accountName.trim(), externalId.trim(), id)
+      .run();
+  }
+
+  return c.json({ ok: true });
+});
+
+apiRouter.delete('/channels/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM channels WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
 });
 
 apiRouter.patch('/quick-replies/:id', async (c) => {
