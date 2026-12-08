@@ -345,7 +345,53 @@ export async function sendOutboundReply(
       dispatchNote = 'Sent via Email';
     }
   } else if (conv.platform === 'website') {
-    dispatchNote = 'Reply saved in OneDesk';
+    if (env.RESEND_API_KEY && conv.customer_handle?.includes('@')) {
+      const emailChannel = await env.DB.prepare(
+        "SELECT external_id FROM channels WHERE business_id = ? AND platform = 'email' AND is_active = 1 LIMIT 1"
+      )
+        .bind(conv.business_id)
+        .first<{ external_id: string }>();
+      const fromEmail =
+        env.RESEND_FROM_EMAIL ||
+        (emailChannel && !emailChannel.external_id.endsWith('.example')
+          ? emailChannel.external_id
+          : null);
+
+      if (fromEmail) {
+        const emailText = publicMediaUrl
+          ? `${hasText ? `${trimmedBody}\n\n` : ''}Attachment: ${publicMediaUrl}`
+          : trimmedBody;
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: [conv.customer_handle],
+            subject: `Re: Your inquiry with ${conv.account_name}`,
+            text: emailText,
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`Email API error (${resp.status}): ${errText}`);
+        }
+        const data = (await resp.json()) as { id?: string };
+        externalMessageId = data.id ?? null;
+        dispatchedExternally = true;
+        dispatchNote = 'Sent via Email';
+      } else {
+        dispatchNote =
+          'Saved in OneDesk (set a verified Email channel to send replies)';
+      }
+    } else if (!env.RESEND_API_KEY) {
+      dispatchNote =
+        'Saved in OneDesk (add RESEND_API_KEY to email website inquiries)';
+    } else {
+      dispatchNote = 'Saved in OneDesk (no customer email address)';
+    }
   }
 
   const storedBody = hasText ? trimmedBody : '[Image]';
