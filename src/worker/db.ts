@@ -147,9 +147,19 @@ export async function sendOutboundReply(
 
   if (conv.platform === 'facebook' || conv.platform === 'instagram') {
     if (conv.access_token) {
-      const endpoint = `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(
-        conv.access_token
-      )}`;
+      const isIgLoginToken =
+        conv.platform === 'instagram' && conv.access_token.startsWith('IG');
+      const endpoint = isIgLoginToken
+        ? `https://graph.instagram.com/v21.0/me/messages?access_token=${encodeURIComponent(
+            conv.access_token
+          )}`
+        : conv.platform === 'instagram'
+          ? `https://graph.facebook.com/v21.0/${encodeURIComponent(
+              conv.external_id
+            )}/messages?access_token=${encodeURIComponent(conv.access_token)}`
+          : `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(
+              conv.access_token
+            )}`;
 
       if (publicMediaUrl) {
         const mediaResp = await fetch(endpoint, {

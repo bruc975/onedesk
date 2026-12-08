@@ -135,21 +135,33 @@ webhooksRouter.post('/meta', async (c) => {
       let customerName = `${platform === 'instagram' ? 'IG' : 'FB'} User ${senderId.slice(-4)}`;
       if (channel.access_token) {
         try {
-          const profileRes = await fetch(
-            `https://graph.facebook.com/v21.0/${encodeURIComponent(
-              senderId
-            )}?fields=first_name,last_name,name&access_token=${encodeURIComponent(
-              channel.access_token
-            )}`
-          );
+          const isIgLoginToken =
+            platform === 'instagram' && channel.access_token.startsWith('IG');
+          const profileUrl =
+            platform === 'instagram'
+              ? `https://${
+                  isIgLoginToken ? 'graph.instagram.com' : 'graph.facebook.com'
+                }/v21.0/${encodeURIComponent(
+                  senderId
+                )}?fields=name,username&access_token=${encodeURIComponent(
+                  channel.access_token
+                )}`
+              : `https://graph.facebook.com/v21.0/${encodeURIComponent(
+                  senderId
+                )}?fields=first_name,last_name,name&access_token=${encodeURIComponent(
+                  channel.access_token
+                )}`;
+          const profileRes = await fetch(profileUrl);
           if (profileRes.ok) {
             const profile = (await profileRes.json()) as {
               name?: string;
+              username?: string;
               first_name?: string;
               last_name?: string;
             };
             const resolved =
               profile.name ||
+              (profile.username ? `@${profile.username}` : '') ||
               [profile.first_name, profile.last_name].filter(Boolean).join(' ');
             if (resolved) customerName = resolved;
           }
