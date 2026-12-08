@@ -802,9 +802,11 @@ textarea {
   padding: 7px 4px;
   resize: none;
   min-height: 38px;
-  max-height: 140px;
+  max-height: 220px;
+  overflow-y: auto;
   outline: none;
   font-size: 14px;
+  line-height: 1.45;
   color: var(--text);
 }
 

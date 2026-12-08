@@ -283,6 +283,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [showSimulator, setShowSimulator] = useState(false);
   const [simName, setSimName] = useState('');
@@ -583,6 +584,13 @@ export function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activeId]);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [replyText, activeId]);
 
   const availablePlatforms = useMemo(() => {
     const filtered =
@@ -1432,6 +1440,7 @@ export function App() {
                   </label>
 
                   <textarea
+                    ref={composerRef}
                     className="composer-textarea"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}

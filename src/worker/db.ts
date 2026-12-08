@@ -318,7 +318,11 @@ export async function sendOutboundReply(
       dispatchNote = 'Sent via Telegram';
     }
   } else if (conv.platform === 'email') {
-    if (env.RESEND_API_KEY && conv.customer_handle) {
+    const emailMatch = conv.customer_handle?.match(
+      /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
+    );
+    const toEmail = emailMatch?.[0] ?? null;
+    if (env.RESEND_API_KEY && toEmail) {
       const emailText = publicMediaUrl
         ? `${hasText ? `${trimmedBody}\n\n` : ''}Attachment: ${publicMediaUrl}`
         : trimmedBody;
@@ -330,7 +334,7 @@ export async function sendOutboundReply(
         },
         body: JSON.stringify({
           from: conv.external_id,
-          to: [conv.customer_handle],
+          to: [toEmail],
           subject: `Re: Your inquiry with ${conv.account_name}`,
           text: emailText,
         }),
@@ -345,7 +349,11 @@ export async function sendOutboundReply(
       dispatchNote = 'Sent via Email';
     }
   } else if (conv.platform === 'website') {
-    if (env.RESEND_API_KEY && conv.customer_handle?.includes('@')) {
+    const emailMatch = conv.customer_handle?.match(
+      /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
+    );
+    const toEmail = emailMatch?.[0] ?? null;
+    if (env.RESEND_API_KEY && toEmail) {
       const emailChannel = await env.DB.prepare(
         "SELECT external_id FROM channels WHERE business_id = ? AND platform = 'email' AND is_active = 1 LIMIT 1"
       )
@@ -369,7 +377,7 @@ export async function sendOutboundReply(
           },
           body: JSON.stringify({
             from: fromEmail,
-            to: [conv.customer_handle],
+            to: [toEmail],
             subject: `Re: Your inquiry with ${conv.account_name}`,
             text: emailText,
           }),
