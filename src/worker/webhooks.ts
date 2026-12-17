@@ -443,3 +443,64 @@ webhooksRouter.post('/telegram/:externalId', async (c) => {
 
   return c.json({ ok: true });
 });
+
+function extractReadableEmailText(rawText: string, subject: string): string {
+  // Prefer text/plain part in multipart MIME emails (e.g. Gmail replies)
+  const plainMatch = rawText.match(
+    /Content-Type:\s*text\/plain[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n([\s\S]*?)(?:\r?\n--[^\r\n]+|$)/i
+  );
+  let body = plainMatch
+    ? plainMatch[1]
+    : rawText.split(/\r?\n\r?\n/).slice(1).join('\n');
+  // Decode basic quoted-printable soft line breaks
+  body = body.replace(/=\r?\n/g, '').replace(/=3D/gi, '=').trim();
+  // Strip quoted reply history ("On ... wrote:") to keep the bubble clean
+  const replySplit = body.split(/\r?\nOn .+wrote:\r?\n/)[0]?.trim();
+  const cleanBody = (replySplit || body).slice(0, 2000);
+  return cleanBody ? `Subject: ${subject}\n\n${cleanBody}` : subject;
+}
+
+/**
+ * 5. External Email Worker Bridge Webhook
+ * POST /webhooks/email
+ */
+webhooksRouter.post('/email', async (c) => {
+  const payload = await c.req.json<{
+    to?: string;
+    from?: string;
+    subject?: string;
+    raw?: string;
+    text?: string;
+    messageId?: string;
+  }>();
+
+  const recipient = payload.to?.trim().toLowerCase();
+  const sender = payload.from?.trim();
+  if (!recipient || !sender) {
+    return c.json({ error: 'to and from are required' }, 400);
+  }
+
+  const channel = await findChannelByExternalId(c.env.DB, 'email', recipient);
+  if (!channel) {
+    return c.json({ error: `No email channel configured for ${recipient}` }, 404);
+  }
+
+  const subject = payload.subject?.trim() || '(No subject)';
+  const body = payload.text?.trim()
+    ? `Subject: ${subject}\n\n${payload.text.trim().slice(0, 2000)}`
+    : payload.raw
+      ? extractReadableEmailText(payload.raw, subject)
+      : subject;
+
+  const result = await ingestInboundMessage(c.env.DB, {
+    channelId: channel.id,
+    businessId: channel.business_id,
+    externalThreadId: sender.toLowerCase(),
+    customerName: sender,
+    customerHandle: sender,
+    body,
+    externalMessageId: payload.messageId ?? null,
+  });
+
+  return c.json({ ok: true, ...result }, 201);
+});
