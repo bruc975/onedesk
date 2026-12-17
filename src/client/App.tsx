@@ -1313,6 +1313,10 @@ export function App() {
                     : 'Channel'}
                 </strong>{' '}
                 · {activeConv.business_name}
+                {activeConv.customer_handle &&
+                  activeConv.customer_handle !== activeConv.customer_name && (
+                    <> · {activeConv.customer_handle}</>
+                  )}
               </div>
 
               {messages.map((msg, idx) => {

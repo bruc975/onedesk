@@ -23,23 +23,53 @@ webhooksRouter.post('/website/:externalId', async (c) => {
   const payload = await c.req.json<{
     name?: string;
     contact?: string;
+    phone?: string;
+    email?: string;
     message?: string;
   }>();
 
   const name = payload.name?.trim() || 'Website Visitor';
-  const contact = payload.contact?.trim() || `web-${crypto.randomUUID().slice(0, 8)}`;
-  const message = payload.message?.trim();
+  const email = payload.email?.trim() || '';
+  const phone = payload.phone?.trim() || '';
+  const contact =
+    payload.contact?.trim() ||
+    email ||
+    phone ||
+    `web-${crypto.randomUUID().slice(0, 8)}`;
+  const rawMessage = payload.message?.trim();
 
-  if (!message) {
+  if (!rawMessage) {
     return c.json({ error: 'Message is required' }, 400);
   }
+
+  // Ensure phone & email are visible in the message body if not already included
+  const contactLines: string[] = [];
+  if (phone && !rawMessage.includes(phone)) {
+    contactLines.push(`Phone: ${phone}`);
+  }
+  if (email && !rawMessage.includes(email)) {
+    contactLines.push(`Email: ${email}`);
+  }
+  if (
+    !phone &&
+    !email &&
+    payload.contact?.trim() &&
+    !rawMessage.includes(payload.contact.trim())
+  ) {
+    contactLines.push(`Contact: ${payload.contact.trim()}`);
+  }
+
+  const message =
+    contactLines.length > 0
+      ? `${contactLines.join('\n')}\n\n${rawMessage}`
+      : rawMessage;
 
   const result = await ingestInboundMessage(c.env.DB, {
     channelId: channel.id,
     businessId: channel.business_id,
     externalThreadId: contact,
     customerName: name,
-    customerHandle: contact,
+    customerHandle: email || contact,
     body: message,
   });
 
