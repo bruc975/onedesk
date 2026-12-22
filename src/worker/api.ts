@@ -77,7 +77,7 @@ apiRouter.get('/bootstrap', async (c) => {
                 SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) as unread_conversations,
                 COALESCE(SUM(unread_count), 0) as unread_messages
          FROM conversations
-         WHERE status != 'archived'
+         WHERE status IN ('new', 'pending', 'replied', 'booked')
          GROUP BY business_id`
       ).all<{
         business_id: string;
@@ -91,7 +91,7 @@ apiRouter.get('/bootstrap', async (c) => {
                 SUM(CASE WHEN c.unread_count > 0 THEN 1 ELSE 0 END) as unread_conversations
          FROM conversations c
          JOIN channels ch ON ch.id = c.channel_id
-         WHERE c.status != 'archived'
+         WHERE c.status IN ('new', 'pending', 'replied', 'booked')
          GROUP BY c.business_id, ch.platform`
       ).all<{
         business_id: string;
@@ -107,6 +107,23 @@ apiRouter.get('/bootstrap', async (c) => {
     counts: counts.results,
     platformCounts: platformCounts.results,
   });
+});
+
+apiRouter.get('/sync-check', async (c) => {
+  const row = await c.env.DB.prepare(
+    `SELECT MAX(last_message_at) AS latest_at,
+            COALESCE(SUM(unread_count), 0) AS total_unread,
+            COUNT(*) AS active_count
+     FROM conversations
+     WHERE status IN ('new', 'pending', 'replied', 'booked')`
+  ).first<{
+    latest_at: string | null;
+    total_unread: number;
+    active_count: number;
+  }>();
+
+  const fingerprint = `${row?.latest_at ?? ''}|${row?.total_unread ?? 0}|${row?.active_count ?? 0}`;
+  return c.json({ fingerprint });
 });
 
 apiRouter.get('/conversations', async (c) => {
@@ -130,7 +147,7 @@ apiRouter.get('/conversations', async (c) => {
     clauses.push('c.status = ?');
     params.push(status);
   } else {
-    clauses.push("c.status != 'archived'");
+    clauses.push("c.status IN ('new', 'pending', 'replied', 'booked')");
   }
   if (q) {
     clauses.push(

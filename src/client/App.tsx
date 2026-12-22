@@ -29,6 +29,7 @@ import {
   fetchBootstrap,
   fetchConversations,
   fetchMessages,
+  fetchSyncCheck,
   getPasscodeToken,
   sendReply,
   setPasscodeToken,
@@ -305,6 +306,7 @@ export function App() {
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [hasUnseenAlert, setHasUnseenAlert] = useState(false);
   const prevCountsMapRef = useRef<Record<string, number> | null>(null);
+  const lastFingerprintRef = useRef<string | null>(null);
 
   const [showSavedReplies, setShowSavedReplies] = useState(false);
   const [qrBusinessId, setQrBusinessId] = useState('mayas-flowers');
@@ -404,6 +406,15 @@ export function App() {
     const syncNow = async () => {
       const state = liveStateRef.current;
       try {
+        const { fingerprint } = await fetchSyncCheck();
+        if (
+          lastFingerprintRef.current !== null &&
+          fingerprint === lastFingerprintRef.current
+        ) {
+          return;
+        }
+        lastFingerprintRef.current = fingerprint;
+
         const [boot, convData] = await Promise.all([
           fetchBootstrap(),
           fetchConversations({

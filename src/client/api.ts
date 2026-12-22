@@ -62,6 +62,10 @@ export async function fetchBootstrap() {
   }>('/api/bootstrap');
 }
 
+export async function fetchSyncCheck() {
+  return apiFetch<{ fingerprint: string }>('/api/sync-check');
+}
+
 export async function fetchConversations(filters: {
   businessId: string;
   platform: string;
